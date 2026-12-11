@@ -339,9 +339,12 @@ jobs:
 
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           TAR_PATH="$DIST/$ARCHIVE_NAME"
+          TAR_UNCOMPRESSED_PATH="${TAR_PATH%.gz}"
+          df -h "$DIST"
           tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-            -cf - -C "$RUNNER_TEMP/neyva-tarball" "$ARCHIVE_DIRECTORY" |
-            gzip -n > "$TAR_PATH"
+            -cf "$TAR_UNCOMPRESSED_PATH" -C "$RUNNER_TEMP/neyva-tarball" "$ARCHIVE_DIRECTORY"
+          gzip -n "$TAR_UNCOMPRESSED_PATH"
+          test -s "$TAR_PATH"
 
           tar -tzf "$TAR_PATH" | grep -Fxq \
             "$ARCHIVE_DIRECTORY/usr/bin/neyva"
