@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="117 117 1012 1012">
+  <title>Neyva - vinyl and folded paper N</title>
+  <desc>Smooth high-detail vector recreation of the supplied Neyva draft. The vinyl and N assembly is geometrically centered within the rounded-square icon; all artwork uses SVG paths, shapes, gradients and filters.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#202625"/>
+      <stop offset=".42" stop-color="#101514"/>
+      <stop offset="1" stop-color="#070a09"/>
+    </linearGradient>
+    <radialGradient id="bgGlow" cx="48%" cy="43%" r="75%">
+      <stop offset="0" stop-color="#34403d" stop-opacity=".38"/>
+      <stop offset=".62" stop-color="#131918" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".42"/>
+    </radialGradient>
+    <linearGradient id="bgRim" x1="0" y1="0" x2=".2" y2="1">
+      <stop offset="0" stop-color="#65706c" stop-opacity=".58"/>
+      <stop offset=".12" stop-color="#303936" stop-opacity=".3"/>
+      <stop offset=".75" stop-color="#090d0c" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".7"/>
+    </linearGradient>
+    <radialGradient id="record" cx="44%" cy="37%" r="70%">
+      <stop offset="0" stop-color="#393a39"/>
+      <stop offset=".32" stop-color="#252726"/>
+      <stop offset=".7" stop-color="#171918"/>
+      <stop offset="1" stop-color="#080a09"/>
+    </radialGradient>
+    <radialGradient id="recordSheen" cx="37%" cy="34%" r="75%">
+      <stop offset="0" stop-color="#7d7b76" stop-opacity=".17"/>
+      <stop offset=".48" stop-color="#4d4b47" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".35"/>
+    </radialGradient>
+    <linearGradient id="grooveHi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a6a29a" stop-opacity=".28"/>
+      <stop offset=".45" stop-color="#77746f" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#000" stop-opacity=".55"/>
+    </linearGradient>
+    <linearGradient id="grooveLo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#000" stop-opacity=".65"/>
+      <stop offset=".55" stop-color="#050606" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#aaa59b" stop-opacity=".14"/>
+    </linearGradient>
+    <radialGradient id="label" cx="38%" cy="29%" r="80%">
+      <stop offset="0" stop-color="#a9855d"/>
+      <stop offset=".48" stop-color="#876744"/>
+      <stop offset="1" stop-color="#4b3826"/>
+    </radialGradient>
+    <linearGradient id="labelRim" x1="0" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#e0bd8d" stop-opacity=".75"/>
+      <stop offset=".35" stop-color="#b58c61" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#17120d" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="nFace" x1=".12" y1="0" x2=".83" y2="1">
+      <stop offset="0" stop-color="#fffdf4"/>
+      <stop offset=".24" stop-color="#f8f1e4"/>
+      <stop offset=".58" stop-color="#eee5d6"/>
+      <stop offset=".82" stop-color="#e1d7c7"/>
+      <stop offset="1" stop-color="#c9bdac"/>
+    </linearGradient>
+    <linearGradient id="nVertical" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fffdf5" stop-opacity=".8"/>
+      <stop offset=".18" stop-color="#fffaf0" stop-opacity=".18"/>
+      <stop offset=".7" stop-color="#b9ad9b" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#a89b89" stop-opacity=".4"/>
+    </linearGradient>
+    <linearGradient id="foldSide" x1=".12" y1="0" x2=".9" y2="1">
+      <stop offset="0" stop-color="#292725"/>
+      <stop offset=".2" stop-color="#59554e"/>
+      <stop offset=".52" stop-color="#817a70"/>
+      <stop offset=".78" stop-color="#625c53"/>
+      <stop offset="1" stop-color="#393630"/>
+    </linearGradient>
+    <linearGradient id="foldShade" x1=".1" y1="0" x2=".8" y2="1">
+      <stop offset="0" stop-color="#171615" stop-opacity=".72"/>
+      <stop offset=".38" stop-color="#3c3934" stop-opacity=".48"/>
+      <stop offset=".72" stop-color="#615c54" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#24221f" stop-opacity=".6"/>
+    </linearGradient>
+    <linearGradient id="foldRidge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff9e9" stop-opacity=".06"/>
+      <stop offset=".48" stop-color="#fffaf0" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#9c907f" stop-opacity=".04"/>
+    </linearGradient>
+    <linearGradient id="nEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fffdf4" stop-opacity=".9"/>
+      <stop offset=".24" stop-color="#cfc4b3" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#766d62" stop-opacity=".78"/>
+    </linearGradient>
+    <filter id="softShadow" x="-25%" y="-25%" width="150%" height="170%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="16" result="blur"/>
+      <feOffset dy="18" dx="2" result="offset"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".64"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="tightShadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="b"/>
+      <feOffset dy="6" dx="1" result="o"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".58"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <clipPath id="iconClip"><rect x="76" y="76" width="1094" height="1094" rx="205"/></clipPath>
+    <clipPath id="recordClip"><circle cx="627" cy="590" r="476"/></clipPath>
+    <clipPath id="nClip">
+      <path id="nShape" d="M 397,354 C 430,354 452,364 476,386 L 754,624 C 766,635 775,630 775,612 L 775,400 C 775,372 793,355 821,355 L 870,355 C 898,355 916,373 916,401 L 916,807 C 916,836 897,853 869,853 L 824,853 C 794,853 774,840 752,821 L 501,605 C 484,590 470,599 470,621 L 470,806 C 470,835 451,853 422,853 L 378,853 C 349,853 330,835 330,806 L 330,402 C 330,373 350,354 379,354 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Rounded dark icon body -->
+  <g clip-path="url(#iconClip)">
+
+    <!-- Centered vinyl + N assembly: 71 units of clearance on each side of the rounded-square face -->
+  <g transform="translate(-4 33)">
+    <circle cx="627" cy="590" r="480" fill="#000" opacity=".5" filter="url(#softShadow)"/>
+    <circle cx="627" cy="590" r="476" fill="url(#record)" stroke="#060808" stroke-width="5"/>
+    <circle cx="627" cy="590" r="476" fill="url(#recordSheen)"/>
+    <circle cx="627" cy="590" r="468" fill="none" stroke="#77736c" stroke-opacity=".16" stroke-width="2"/>
+    <g clip-path="url(#recordClip)">
+      <circle cx="627" cy="590" r="432" fill="none" stroke="url(#grooveHi)" stroke-width="2.7"/>
+      <circle cx="627" cy="590" r="429" fill="none" stroke="url(#grooveLo)" stroke-width="3.2"/>
+      <circle cx="627" cy="590" r="367" fill="none" stroke="url(#grooveHi)" stroke-width="2.5"/>
+      <circle cx="627" cy="590" r="364" fill="none" stroke="url(#grooveLo)" stroke-width="3"/>
+      <circle cx="627" cy="590" r="304" fill="none" stroke="url(#grooveHi)" stroke-width="2.5"/>
+      <circle cx="627" cy="590" r="301" fill="none" stroke="url(#grooveLo)" stroke-width="3"/>
+      <circle cx="627" cy="590" r="242" fill="none" stroke="url(#grooveHi)" stroke-width="2.4"/>
+      <circle cx="627" cy="590" r="239" fill="none" stroke="url(#grooveLo)" stroke-width="3"/>
+      <circle cx="627" cy="590" r="178" fill="none" stroke="#090b0a" stroke-opacity=".72" stroke-width="4"/>
+      <circle cx="627" cy="590" r="174" fill="none" stroke="#9b968c" stroke-opacity=".14" stroke-width="2"/>
+    </g>
+    <circle cx="627" cy="590" r="105" fill="#171513" opacity=".65"/>
+    <circle cx="627" cy="590" r="101" fill="url(#label)" stroke="url(#labelRim)" stroke-width="3"/>
+    <circle cx="627" cy="590" r="96" fill="none" stroke="#d7b58b" stroke-opacity=".16" stroke-width="1.5"/>
+
+    <!-- N drop shadow and dimensional paper thickness -->
+    <use xlink:href="#nShape" transform="translate(0 9)" fill="#26231f" stroke="#171614" stroke-width="1.5" opacity=".98"/>
+    <use xlink:href="#nShape" fill="url(#nFace)" stroke="#c9beae" stroke-opacity=".55" stroke-width="1.4"/>
+    <use xlink:href="#nShape" fill="url(#nVertical)" opacity=".38"/>
+
+    <!-- Bevel highlights around the paper's top-facing contour -->
+    <path d="M 381 355 C 423 350 451 364 477 388 L 755 626 C 767 636 775 630 775 613 L 775 400 C 775 374 791 356 819 355" fill="none" stroke="#fffdf4" stroke-opacity=".8" stroke-width="2.3" stroke-linecap="round"/>
+    <path d="M 332 407 C 332 375 351 356 381 355" fill="none" stroke="#fffdf4" stroke-opacity=".62" stroke-width="2.2"/>
+    <path d="M 777 401 C 777 374 794 356 821 356 L 870 356 C 897 356 914 373 914 401" fill="none" stroke="#fffdf4" stroke-opacity=".42" stroke-width="2"/>
+
+    <!-- Characteristic folded-paper shadow: underside of the diagonal ribbon -->
+    <g clip-path="url(#nClip)">
+      <path d="M 468 586 C 482 575 500 584 518 602 L 786 827 C 804 843 823 852 850 853 L 822 853 C 794 851 775 838 754 820 L 700 780 C 632 731 567 668 501 610 C 487 598 477 589 469 603 Z" fill="url(#foldSide)" opacity=".98"/>
+      <path d="M 470 588 C 484 579 501 590 519 606 L 786 829 C 804 844 823 852 849 853" fill="none" stroke="#171614" stroke-opacity=".48" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M 474 589 C 490 585 505 597 521 612 L 781 831" fill="none" stroke="url(#foldRidge)" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M 500 609 C 559 656 621 716 693 776 C 716 795 740 814 754 820" fill="none" stroke="#171614" stroke-opacity=".18" stroke-width="4" stroke-linecap="round"/>
+      <!-- Soft curled shadow where the folded strip turns at the inner elbow -->
+      <path d="M 468 585 C 481 571 501 575 517 591 C 532 606 548 624 564 640 C 541 620 522 608 506 605 C 489 602 478 621 470 646 L 470 612 C 470 600 469 591 468 585 Z" fill="url(#foldShade)" opacity=".72"/>
+      <path d="M 470 588 C 484 580 500 581 514 594 C 526 605 538 618 548 628" fill="none" stroke="#fff7e8" stroke-opacity=".25" stroke-width="1.7" stroke-linecap="round"/>
+
+      <!-- soft directional shading on the diagonal face -->
+      <path d="M 479 385 L 754 624 C 766 634 775 630 775 613 L 775 620 C 774 638 764 642 750 631 L 470 394 Z" fill="#fffdf5" opacity=".12"/>
+      <path d="M 520 604 C 616 685 700 760 782 829 C 802 847 821 854 848 855" fill="none" stroke="#fffaf0" stroke-opacity=".10" stroke-width="1.5"/>
+    </g>
+
+    <!-- Lower edge and contact shadow to separate the paper from the record -->
+    <path d="M 330 806 C 330 836 350 853 379 853 L 422 853 C 451 853 470 835 470 806" fill="none" stroke="#b6aa98" stroke-opacity=".46" stroke-width="2"/>
+    <path d="M 824 853 L 869 853 C 897 853 916 836 916 807" fill="none" stroke="#b9ad9a" stroke-opacity=".42" stroke-width="2"/>
+    <path d="M 470 621 C 470 598 484 588 501 605 L 752 821 C 774 840 794 853 824 853" fill="none" stroke="#fff9eb" stroke-opacity=".24" stroke-width="2"/>
+  </g>
+  </g>
+</svg>
