@@ -112,44 +112,48 @@ jobs:
           git config --local gpg.format openpgp
           git config --local commit.gpgsign true
 
-          already_signed=false
-          if verification="$(git verify-commit --raw "$EXPECTED_SHA" 2>&1)"; then
-            if grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" &&
-               grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
-              already_signed=true
-              signed_sha="$EXPECTED_SHA"
-              echo "Commit $EXPECTED_SHA is already signed with the configured GPG key; preserving its SHA."
+          if [[ "$branch_ref" == "refs/heads/main" ]]; then
+            signed_sha="$EXPECTED_SHA"
+            echo "Protected main: preserving pushed commit $EXPECTED_SHA without amending or force-pushing."
+          else
+            already_signed=false
+            if verification="$(git verify-commit --raw "$EXPECTED_SHA" 2>&1)"; then
+              if grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" &&
+                 grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
+                already_signed=true
+                signed_sha="$EXPECTED_SHA"
+                echo "Commit $EXPECTED_SHA is already signed with the configured GPG key; preserving its SHA."
+              fi
+            fi
+
+            if [[ "$already_signed" != true ]]; then
+              author_name="$(git show -s --format=%an "$EXPECTED_SHA")"
+              author_email="$(git show -s --format=%ae "$EXPECTED_SHA")"
+              author_date="$(git show -s --format=%aI "$EXPECTED_SHA")"
+
+              git commit --amend --no-edit -S >/dev/null
+              signed_sha="$(git rev-parse HEAD)"
+
+              if [[ "$(git show -s --format=%an "$signed_sha")" != "$author_name" ||
+                    "$(git show -s --format=%ae "$signed_sha")" != "$author_email" ||
+                    "$(git show -s --format=%aI "$signed_sha")" != "$author_date" ]]; then
+                echo "::error::Amending the commit changed its original author metadata."
+                exit 1
+              fi
+
+              if ! verification="$(git verify-commit --raw "$signed_sha" 2>&1)"; then
+                echo "::error::The newly created commit failed local GPG verification."
+                exit 1
+              fi
+              if ! grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" ||
+                 ! grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
+                echo "::error::The commit was not verified by the expected trusted signing subkey."
+                exit 1
+              fi
+
+              git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
             fi
           fi
-
-          if [[ "$already_signed" != true ]]; then
-            author_name="$(git show -s --format=%an "$EXPECTED_SHA")"
-            author_email="$(git show -s --format=%ae "$EXPECTED_SHA")"
-            author_date="$(git show -s --format=%aI "$EXPECTED_SHA")"
-
-            git commit --amend --no-edit -S >/dev/null
-            signed_sha="$(git rev-parse HEAD)"
-
-            if [[ "$(git show -s --format=%an "$signed_sha")" != "$author_name" ||
-                  "$(git show -s --format=%ae "$signed_sha")" != "$author_email" ||
-                  "$(git show -s --format=%aI "$signed_sha")" != "$author_date" ]]; then
-              echo "::error::Amending the commit changed its original author metadata."
-              exit 1
-            fi
-
-            if ! verification="$(git verify-commit --raw "$signed_sha" 2>&1)"; then
-              echo "::error::The newly created commit failed local GPG verification."
-              exit 1
-            fi
-            if ! grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" ||
-               ! grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
-              echo "::error::The commit was not verified by the expected trusted signing subkey."
-              exit 1
-            fi
-
-            git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
-          fi
-
           github_verified=false
           github_reason="unknown"
           for attempt in 1 2 3 4 5; do
