@@ -3,6 +3,13 @@ name: Build and Release
 on:
   push:
     tags: ['v*']
+  pull_request:
+  workflow_call:
+    inputs:
+      expected_sha:
+        description: Exact signed commit SHA to validate
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -17,7 +24,24 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.expected_sha || (github.event_name == 'pull_request' && github.event.pull_request.head.sha) || github.sha }}
           persist-credentials: false
+
+      - name: Verify checked-out commit
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          expected_sha="$EXPECTED_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            expected_sha="$PR_HEAD_SHA"
+          fi
+          if [[ -n "$expected_sha" ]]; then
+            actual_sha="$(git rev-parse HEAD)"
+            test "$actual_sha" = "$expected_sha"
+            echo "Validated source commit: $actual_sha"
+          fi
 
       - name: Resolve package cache window
         id: apt-cache-window
@@ -103,6 +127,9 @@ jobs:
           ' Cargo.toml)"
           test "$PACKAGE_VERSION" = "${GITHUB_REF_NAME#v}"
 
+      - name: Test signing workflow coverage and CI triggers
+        run: python3 .github/tests/test_sign_commits_workflow.py
+
       - name: Format
         run: rustfmt --edition 2024 --check src/main.rs
 
@@ -116,9 +143,11 @@ jobs:
         run: cargo test --release --locked --package neyva --bin neyva --all-features
 
       - name: Build release binary
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: cargo build --release --locked --package neyva --bin neyva --all-features
 
       - name: Verify x86_64 binary and audio linkage
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
           BINARY=target/release/neyva
           test -x "$BINARY"
@@ -131,6 +160,7 @@ jobs:
           fi
 
       - name: Upload tested binary
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: neyva-x86_64-binary
@@ -139,6 +169,7 @@ jobs:
           retention-days: 7
 
   package-deb-and-tarball:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: Build DEB and tar.gz
     needs: verify
     runs-on: ubuntu-26.04
@@ -333,6 +364,7 @@ jobs:
           retention-days: 7
 
   package-rpm:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: Build Fedora RPM
     needs: verify
     runs-on: ubuntu-26.04
@@ -508,6 +540,7 @@ jobs:
           retention-days: 7
 
   publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     name: Publish GitHub Release
     needs:
       - verify
