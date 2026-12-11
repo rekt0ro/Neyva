@@ -69,7 +69,7 @@ class SigningWorkflowCoverageTests(unittest.TestCase):
     def test_non_main_branches_keep_configured_gpg_signing(self):
         main_start = self.workflow.index('if [[ "$branch_ref" == "refs/heads/main" ]]; then')
         main_end = self.workflow.index('\n          else\n', main_start)
-        sign_block_end = self.workflow.index('\n          fi\n\n          github_verified=false', main_end)
+        sign_block_end = self.workflow.index('          github_verified=false', main_end)
         sign_block = self.workflow[main_end:sign_block_end]
 
         self.assertIn('git verify-commit --raw "$EXPECTED_SHA"', sign_block)
