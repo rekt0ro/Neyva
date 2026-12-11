@@ -51,11 +51,14 @@ Download a package from the [latest release](https://github.com/rekt0ro/Neyva/re
 | `.rpm` | Fedora 44+ |
 | `.tar.gz` | x86_64 Linux distributions |
 
-The `.tar.gz` requires glibc 2.43+, GTK 4.22+, libadwaita 1.9+, Pango 1.56+, PipeWire 0.3.50+, SQLite 3, and ALSA (`libasound.so.2`). It uses system libraries and does not bundle them.
-
 ## Build from source
 
-Requirements: Rust 1.92+, a C/C++ toolchain, `make`, `pkg-config`, Clang/libclang, GTK 4.22+, libadwaita 1.9+, Pango 1.56+, GdkPixbuf development files, SQLite with FTS5, and PipeWire 0.3.50+ with SPA development files.
+**Build requirements:**
+
+- **Toolchain:** Rust 1.92+, a C/C++ toolchain, `make`, `pkg-config`, Clang, and `libclang`.
+- **GUI:** GTK 4.22+, libadwaita 1.9+, Pango 1.56+, and GdkPixbuf development files.
+- **Database:** SQLite with FTS5 support.
+- **Audio:** PipeWire 0.3.50+ with SPA development files.
 
 ```bash
 git clone https://github.com/rekt0ro/Neyva.git
