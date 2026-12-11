@@ -50,6 +50,34 @@ class SigningWorkflowCoverageTests(unittest.TestCase):
         self.assertFalse(any(line.lstrip().startswith('if:') for line in sign_job))
         self.assertNotIn('github.ref_name', self.workflow)
 
+    def test_protected_main_preserves_the_pushed_commit_without_force_push(self):
+        main_start = self.workflow.index('if [[ "$branch_ref" == "refs/heads/main" ]]; then')
+        main_end = self.workflow.index('\n          else\n', main_start)
+        main_block = self.workflow[main_start:main_end]
+
+        self.assertIn('signed_sha="$EXPECTED_SHA"', main_block)
+        self.assertIn('preserving pushed commit', main_block)
+        self.assertNotIn('git commit --amend', main_block)
+        self.assertNotIn('git push --force-with-lease=', main_block)
+
+        verification_start = self.workflow.index('github_verified=false', main_end)
+        verification_block = self.workflow[verification_start:]
+        self.assertIn('if [[ "$github_verified" != "true" ]]', verification_block)
+        self.assertIn('repos/${GITHUB_REPOSITORY}/commits/${signed_sha}', verification_block)
+        self.assertIn('expected_sha: ${{ needs.sign.outputs.signed_sha }}', self.workflow)
+
+    def test_non_main_branches_keep_configured_gpg_signing(self):
+        main_start = self.workflow.index('if [[ "$branch_ref" == "refs/heads/main" ]]; then')
+        main_end = self.workflow.index('\n          else\n', main_start)
+        sign_block_end = self.workflow.index('          github_verified=false', main_end)
+        sign_block = self.workflow[main_end:sign_block_end]
+
+        self.assertIn('git verify-commit --raw "$EXPECTED_SHA"', sign_block)
+        self.assertIn('grep -Fq "[GNUPG:] VALIDSIG $signing_subkey "', sign_block)
+        self.assertIn('grep -Fq "[GNUPG:] TRUST_ULTIMATE"', sign_block)
+        self.assertIn('git commit --amend --no-edit -S >/dev/null', sign_block)
+        self.assertIn('git push --force-with-lease=', sign_block)
+
     def test_existing_expected_gpg_signature_is_preserved(self):
         self.assertIn('if verification="$(git verify-commit --raw "$EXPECTED_SHA" 2>&1)"; then', self.workflow)
         self.assertIn('signed_sha="$EXPECTED_SHA"', self.workflow)
