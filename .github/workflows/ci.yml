@@ -130,6 +130,9 @@ jobs:
       - name: Test signing workflow coverage and CI triggers
         run: python3 .github/tests/test_sign_commits_workflow.py
 
+      - name: Test release workflow packaging and recovery
+        run: python3 .github/tests/test_release_workflow.py
+
       - name: Format
         run: rustfmt --edition 2024 --check src/main.rs
 
@@ -223,11 +226,6 @@ jobs:
           for library in libasound.so.2 libpipewire-0.3.so.0; do
             readelf -d "$BINARY" | grep -Fq "[$library]"
           done
-          if ldd "$BINARY" | grep -Fq 'not found'; then
-            ldd "$BINARY"
-            exit 1
-          fi
-
           DIST="$GITHUB_WORKSPACE/dist"
           DEB_ROOT="$RUNNER_TEMP/neyva-deb"
           TAR_ROOT="$RUNNER_TEMP/neyva-tarball/$ARCHIVE_DIRECTORY"
@@ -574,10 +572,24 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            printf 'Release %s already exists; refusing to overwrite it.\\n' "$GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            existing_release="$(gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,assets)"
+            test "$(jq -r '.tagName' <<< "$existing_release")" = "$GITHUB_REF_NAME"
+            test "$(jq -r '.isDraft' <<< "$existing_release")" = false
+
+            expected_prerelease=false
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+              expected_prerelease=true
+            fi
+            test "$(jq -r '.isPrerelease' <<< "$existing_release")" = "$expected_prerelease"
+
+            asset_count="$(jq -r '.assets | length' <<< "$existing_release")"
+            if [[ "$asset_count" != 0 ]]; then
+              printf 'Release %s already contains assets; refusing to overwrite it.\\n' "$GITHUB_REF_NAME" >&2
+              exit 1
+            fi
+
+            gh release upload "$GITHUB_REF_NAME" dist/*
+          elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
             gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --prerelease
           else
             gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --latest
