@@ -346,11 +346,13 @@ jobs:
           gzip -n "$TAR_UNCOMPRESSED_PATH"
           test -s "$TAR_PATH"
 
-          tar -tzf "$TAR_PATH" | grep -Fxq \
-            "$ARCHIVE_DIRECTORY/usr/bin/neyva"
-          tar -tzf "$TAR_PATH" | grep -Fxq \
-            "$ARCHIVE_DIRECTORY/usr/share/applications/io.github.rekt0ro.Neyva.desktop"
-          tar -tzf "$TAR_PATH" | grep -Fxq "$ARCHIVE_DIRECTORY/INSTALL.txt"
+          TAR_CONTENTS="$(tar -tzf "$TAR_PATH")"
+          for path in \
+            "$ARCHIVE_DIRECTORY/usr/bin/neyva" \
+            "$ARCHIVE_DIRECTORY/usr/share/applications/io.github.rekt0ro.Neyva.desktop" \
+            "$ARCHIVE_DIRECTORY/INSTALL.txt"; do
+            grep -Fxq "$path" <<< "$TAR_CONTENTS"
+          done
           printf 'Built and verified %s and %s (glibc %s+).\n' \
             "$DEB_NAME" "$ARCHIVE_NAME" "$GLIBC_VERSION"
 

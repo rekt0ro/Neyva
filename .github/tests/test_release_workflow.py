@@ -61,13 +61,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --prerelease', publish_text)
         self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --latest', publish_text)
 
-    def test_tarball_compression_uses_a_file_instead_of_a_pipe(self):
+    def test_tarball_compression_and_validation_do_not_close_output_pipes(self):
         package_text = '\n'.join(self.deb_job)
 
         self.assertIn('TAR_UNCOMPRESSED_PATH="${TAR_PATH%.gz}"', package_text)
         self.assertIn('-cf "$TAR_UNCOMPRESSED_PATH" -C "$RUNNER_TEMP/neyva-tarball" "$ARCHIVE_DIRECTORY"', package_text)
         self.assertIn('gzip -n "$TAR_UNCOMPRESSED_PATH"', package_text)
         self.assertIn('test -s "$TAR_PATH"', package_text)
+        self.assertIn('TAR_CONTENTS="$(tar -tzf "$TAR_PATH")"', package_text)
+        self.assertIn('grep -Fxq "$path" <<< "$TAR_CONTENTS"', package_text)
+        self.assertNotIn('tar -tzf "$TAR_PATH" | grep', package_text)
         self.assertNotIn('|\n            gzip -n > "$TAR_PATH"', package_text)
 
     def test_release_build_and_publish_stay_tag_push_only(self):
