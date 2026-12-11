@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Neyva
+GenericName=Music Player
+Comment=Native Linux music player
+Keywords=Music;Audio;Songs;Albums;Artists;Playlists;Library;
+Exec=neyva %F
+MimeType=audio/aac;audio/aiff;audio/flac;audio/mp4;audio/mpeg;audio/ogg;audio/opus;audio/wav;audio/webm;audio/vnd.wave;audio/x-aiff;audio/x-caf;audio/x-m4a;audio/x-matroska;audio/x-wav;
+Icon=io.github.rekt0ro.Neyva
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;
+StartupNotify=false
