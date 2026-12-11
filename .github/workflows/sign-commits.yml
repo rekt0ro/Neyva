@@ -1,0 +1,218 @@
+name: Sign commits
+
+on:
+  push:
+    branches:
+      - "**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sign-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: GPG sign branch tip
+    runs-on: ubuntu-latest
+    outputs:
+      signed_sha: ${{ steps.sign.outputs.signed_sha }}
+    timeout-minutes: 15
+    steps:
+      - name: Check out pushed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Sign, push and verify commit
+        id: sign
+        shell: bash
+        env:
+          GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
+          GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
+          EXPECTED_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          if [[ -z "${GPG_SIGNING_SUBKEY:-}" ]]; then
+            echo "::error::Missing required Actions secret: GPG_SIGNING_SUBKEY"
+            exit 1
+          fi
+          if [[ -z "${GPG_SIGNING_PASSPHRASE:-}" ]]; then
+            echo "::error::Missing required Actions secret: GPG_SIGNING_PASSPHRASE"
+            exit 1
+          fi
+
+          branch_ref="$GITHUB_REF"
+          branch="${GITHUB_REF#refs/heads/}"
+          if [[ "$branch_ref" != refs/heads/* ]]; then
+            echo "::error::The signing workflow only accepts branch push events."
+            exit 1
+          fi
+          if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
+            echo "::error::The checked-out commit does not match the triggering push SHA."
+            exit 1
+          fi
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "::error::The checkout is not clean."
+            exit 1
+          fi
+
+          primary_fingerprint="F61E5FF3A1D709539CC524DAC405DE2E2C21A0AD"
+          signing_subkey="18ACCCA79BD18B77C880D03AE6F43FB9AC737E26"
+          committer_name="rekt0ro"
+          committer_email="vultazhh@gmail.com"
+          passphrase_file="$RUNNER_TEMP/gpg-passphrase"
+          gpg_wrapper="$RUNNER_TEMP/gpg-sign"
+          api_response="$RUNNER_TEMP/github-commit.json"
+
+          cleanup() {
+            rm -f -- "$passphrase_file" "$gpg_wrapper" "$api_response"
+            gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          install -d -m 700 "$HOME/.gnupg"
+          if ! printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import >/dev/null 2>&1; then
+            echo "::error::The configured GPG signing key could not be imported."
+            exit 1
+          fi
+
+          secret_fingerprints="$(
+            gpg --batch --with-colons --list-secret-keys --fingerprint --fingerprint "$primary_fingerprint" |
+              awk -F: '$1 == "fpr" { print toupper($10) }'
+          )"
+          if ! grep -Fxq "$primary_fingerprint" <<< "$secret_fingerprints" ||
+             ! grep -Fxq "$signing_subkey" <<< "$secret_fingerprints"; then
+            echo "::error::The imported key does not contain the expected signing subkey."
+            exit 1
+          fi
+
+          printf '%s:6:\n' "$primary_fingerprint" | gpg --batch --import-ownertrust >/dev/null 2>&1
+          gpg --batch --check-trustdb >/dev/null 2>&1
+
+          printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$passphrase_file"
+          chmod 600 "$passphrase_file"
+          cat > "$gpg_wrapper" <<'EOF'
+          #!/usr/bin/env bash
+          exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/gpg-passphrase" "$@"
+          EOF
+          chmod 700 "$gpg_wrapper"
+          unset GPG_SIGNING_SUBKEY GPG_SIGNING_PASSPHRASE
+
+          git config --local user.name "$committer_name"
+          git config --local user.email "$committer_email"
+          git config --local user.signingkey "${signing_subkey}!"
+          git config --local gpg.program "$gpg_wrapper"
+          git config --local gpg.format openpgp
+          git config --local commit.gpgsign true
+
+          already_signed=false
+          if verification="$(git verify-commit --raw "$EXPECTED_SHA" 2>&1)"; then
+            if grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" &&
+               grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
+              already_signed=true
+              signed_sha="$EXPECTED_SHA"
+              echo "Commit $EXPECTED_SHA is already signed with the configured GPG key; preserving its SHA."
+            fi
+          fi
+
+          if [[ "$already_signed" != true ]]; then
+            author_name="$(git show -s --format=%an "$EXPECTED_SHA")"
+            author_email="$(git show -s --format=%ae "$EXPECTED_SHA")"
+            author_date="$(git show -s --format=%aI "$EXPECTED_SHA")"
+
+            git commit --amend --no-edit -S >/dev/null
+            signed_sha="$(git rev-parse HEAD)"
+
+            if [[ "$(git show -s --format=%an "$signed_sha")" != "$author_name" ||
+                  "$(git show -s --format=%ae "$signed_sha")" != "$author_email" ||
+                  "$(git show -s --format=%aI "$signed_sha")" != "$author_date" ]]; then
+              echo "::error::Amending the commit changed its original author metadata."
+              exit 1
+            fi
+
+            if ! verification="$(git verify-commit --raw "$signed_sha" 2>&1)"; then
+              echo "::error::The newly created commit failed local GPG verification."
+              exit 1
+            fi
+            if ! grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" ||
+               ! grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
+              echo "::error::The commit was not verified by the expected trusted signing subkey."
+              exit 1
+            fi
+
+            git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
+          fi
+
+          github_verified=false
+          github_reason="unknown"
+          for attempt in 1 2 3 4 5; do
+            if gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}" > "$api_response"; then
+              github_verified="$(jq -r '.commit.verification.verified // false' "$api_response")"
+              github_reason="$(jq -r '.commit.verification.reason // "unknown"' "$api_response")"
+              if [[ "$github_verified" == "true" ]]; then
+                break
+              fi
+            fi
+            sleep "$attempt"
+          done
+
+          if [[ "$github_verified" != "true" ]]; then
+            echo "::error::GitHub did not mark commit $signed_sha as Verified (reason: $github_reason)."
+            exit 1
+          fi
+
+          echo "GitHub reports Verified for signed commit $signed_sha."
+          echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
+
+  validate-signed-commit:
+    name: Validate signed commit
+    needs: sign
+    uses: ./.github/workflows/ci.yml
+    with:
+      expected_sha: ${{ needs.sign.outputs.signed_sha }}
+
+  publish-signed-ci-status:
+    name: Publish signed commit CI status
+    needs:
+      - sign
+      - validate-signed-commit
+    if: always() && needs.sign.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish CI result for the exact signed SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_SHA: ${{ needs.sign.outputs.signed_sha }}
+          CI_RESULT: ${{ needs.validate-signed-commit.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "$CI_RESULT" in
+            success)
+              state=success
+              description="CI passed for signed commit"
+              ;;
+            failure)
+              state=failure
+              description="CI failed for signed commit"
+              ;;
+            *)
+              state=error
+              description="CI did not complete for signed commit"
+              ;;
+          esac
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${SIGNED_SHA}" \
+            -f state="$state" \
+            -f target_url="$RUN_URL" \
+            -f description="$description" \
+            -f context="CI / Signed commit"
+          test "$CI_RESULT" = success
