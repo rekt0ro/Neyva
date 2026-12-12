@@ -463,15 +463,30 @@ impl<'a, S: Copy> IO<'a, S> {
         let mut areas = ptr::null();
         acheck!(snd_pcm_mmap_begin((self.0).0, &mut areas, &mut offs, &mut f))?;
 
-        let (first, step) = unsafe { ((*areas).first, (*areas).step) };
+        let areas = match checked_ptr("snd_pcm_mmap_begin", areas.cast_mut()) {
+            Ok(areas) => areas,
+            Err(error) => {
+                unsafe { alsa::snd_pcm_mmap_commit((self.0).0, offs, 0) };
+                return Err(error);
+            }
+        };
+        let area = unsafe { areas.as_ref() };
+        let (first, step) = (area.first, area.step);
         if first != 0 || step as isize != self.0.frames_to_bytes(1) * 8 {
             unsafe { alsa::snd_pcm_mmap_commit((self.0).0, offs, 0) };
             // let s = format!("Can only mmap a single interleaved buffer (first = {:?}, step = {:?})", first, step);
             return Err(Error::unsupported("snd_pcm_mmap_begin"));
         }
 
+        let addr = match checked_ptr("snd_pcm_mmap_begin", area.addr.cast::<S>()) {
+            Ok(addr) => addr,
+            Err(error) => {
+                unsafe { alsa::snd_pcm_mmap_commit((self.0).0, offs, 0) };
+                return Err(error);
+            }
+        };
         let buf = unsafe {
-            let p = ((*areas).addr as *mut S).add(self.from_frames(offs));
+            let p = addr.as_ptr().add(self.from_frames(offs));
             ::core::slice::from_raw_parts_mut(p, self.from_frames(f))
         };
         let fres = func(buf);

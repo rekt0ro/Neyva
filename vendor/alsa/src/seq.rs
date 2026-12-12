@@ -4,7 +4,7 @@ use libc::{c_uint, c_int, c_short, c_uchar, c_void, c_long, size_t, pollfd};
 use super::error::*;
 use crate::alsa;
 use super::{Direction, poll};
-use core::{ptr, fmt, mem, slice, time, cell};
+use core::{ptr::{self, NonNull}, fmt, mem, slice, time, cell};
 use core::str::{FromStr, Split};
 use core::ffi::CStr;
 use ::alloc::borrow::Cow;
@@ -48,8 +48,9 @@ impl Seq {
             Some(Direction::Playback) => alsa::SND_SEQ_OPEN_OUTPUT as i32,
             Some(Direction::Capture) => alsa::SND_SEQ_OPEN_INPUT as i32,
         };
-        acheck!(snd_seq_open(&mut h, n2.as_ptr(), streams, mode))
-            .map(|_| Seq(h, cell::Cell::new(false)))
+        acheck!(snd_seq_open(&mut h, n2.as_ptr(), streams, mode))?;
+        let handle = checked_ptr("snd_seq_open", h)?;
+        Ok(Seq(handle.as_ptr(), cell::Cell::new(false)))
     }
 
     pub fn set_client_name(&self, name: &CStr) -> Result<()> {
@@ -82,16 +83,16 @@ impl Seq {
 
     pub fn get_any_client_info(&self, client: i32) -> Result<ClientInfo> {
         let c = ClientInfo::new()?;
-        acheck!(snd_seq_get_any_client_info(self.0, client, c.0)).map(|_| c)
+        acheck!(snd_seq_get_any_client_info(self.0, client, c.0.as_ptr())).map(|_| c)
     }
 
     pub fn get_any_port_info(&self, a: Addr) -> Result<PortInfo> {
         let c = PortInfo::new()?;
-        acheck!(snd_seq_get_any_port_info(self.0, a.client as c_int, a.port as c_int, c.0)).map(|_| c)
+        acheck!(snd_seq_get_any_port_info(self.0, a.client as c_int, a.port as c_int, c.0.as_ptr())).map(|_| c)
     }
 
     pub fn create_port(&self, port: &PortInfo) -> Result<()> {
-        acheck!(snd_seq_create_port(self.0, port.0)).map(|_| ())
+        acheck!(snd_seq_create_port(self.0, port.0.as_ptr())).map(|_| ())
     }
 
     pub fn create_simple_port(&self, name: &CStr, caps: PortCap, t: PortType) -> Result<i32> {
@@ -99,7 +100,7 @@ impl Seq {
     }
 
     pub fn set_port_info(&self, port: i32, info: &mut PortInfo) -> Result<()> {
-        acheck!(snd_seq_set_port_info(self.0, port, info.0)).map(|_| ())
+        acheck!(snd_seq_set_port_info(self.0, port, info.0.as_ptr())).map(|_| ())
     }
 
     pub fn delete_port(&self, port: i32) -> Result<()> {
@@ -107,14 +108,14 @@ impl Seq {
     }
 
     pub fn subscribe_port(&self, info: &PortSubscribe) -> Result<()> {
-        acheck!(snd_seq_subscribe_port(self.0, info.0)).map(|_| ())
+        acheck!(snd_seq_subscribe_port(self.0, info.0.as_ptr())).map(|_| ())
     }
 
     pub fn unsubscribe_port(&self, sender: Addr, dest: Addr) -> Result<()> {
         let z = PortSubscribe::new()?;
         z.set_sender(sender);
         z.set_dest(dest);
-        acheck!(snd_seq_unsubscribe_port(self.0, z.0)).map(|_| ())
+        acheck!(snd_seq_unsubscribe_port(self.0, z.0.as_ptr())).map(|_| ())
     }
 
     pub fn control_queue(&self, q: i32, t: EventType, value: i32, e: Option<&mut Event>) -> Result<()> {
@@ -140,16 +141,16 @@ impl Seq {
 
     pub fn get_queue_tempo(&self, q: i32) -> Result<QueueTempo> {
         let value = QueueTempo::new()?;
-        acheck!(snd_seq_get_queue_tempo(self.0, q as c_int, value.0)).map(|_| value)
+        acheck!(snd_seq_get_queue_tempo(self.0, q as c_int, value.0.as_ptr())).map(|_| value)
     }
 
     pub fn set_queue_tempo(&self, q: i32, value: &QueueTempo) -> Result<()> {
-        acheck!(snd_seq_set_queue_tempo(self.0, q as c_int, value.0)).map(|_| ())
+        acheck!(snd_seq_set_queue_tempo(self.0, q as c_int, value.0.as_ptr())).map(|_| ())
     }
 
     pub fn get_queue_status(&self, q: i32) -> Result<QueueStatus> {
         let value = QueueStatus::new()?;
-        acheck!(snd_seq_get_queue_status(self.0, q as c_int, value.0)).map(|_| value)
+        acheck!(snd_seq_get_queue_status(self.0, q as c_int, value.0.as_ptr())).map(|_| value)
     }
 
     pub fn free_queue(&self, q: i32) -> Result<()> { acheck!(snd_seq_free_queue(self.0, q)).map(|_| ()) }
@@ -173,7 +174,7 @@ impl Seq {
     }
 
     pub fn remove_events(&self, condition: RemoveEvents) -> Result<()> {
-        acheck!(snd_seq_remove_events(self.0, condition.0)).map(|_| ())
+        acheck!(snd_seq_remove_events(self.0, condition.0.as_ptr())).map(|_| ())
     }
 }
 
@@ -205,7 +206,8 @@ impl<'a> Input<'a> {
         // event is alive.
         let mut z = ptr::null_mut();
         acheck!(snd_seq_event_input((self.0).0, &mut z))?;
-        unsafe { Event::extract (&mut *z, "snd_seq_event_input") }
+        let event = checked_ptr("snd_seq_event_input", z)?;
+        unsafe { Event::extract(&mut *event.as_ptr(), "snd_seq_event_input") }
     }
 
     pub fn event_input_pending(&self, fetch_sequencer: bool) -> Result<u32> {
@@ -248,38 +250,40 @@ impl<'a> poll::Descriptors for (&'a Seq, Option<Direction>) {
 }
 
 /// [snd_seq_client_info_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_client.html) wrapper
-pub struct ClientInfo(*mut alsa::snd_seq_client_info_t);
+pub struct ClientInfo(NonNull<alsa::snd_seq_client_info_t>);
 
 unsafe impl Send for ClientInfo {}
 
 impl Drop for ClientInfo {
     fn drop(&mut self) {
-        unsafe { alsa::snd_seq_client_info_free(self.0) };
+        unsafe { alsa::snd_seq_client_info_free(self.0.as_ptr()) };
     }
 }
 
 impl ClientInfo {
     fn new() -> Result<Self> {
         let mut p = ptr::null_mut();
-        acheck!(snd_seq_client_info_malloc(&mut p)).map(|_| ClientInfo(p))
+        acheck!(snd_seq_client_info_malloc(&mut p))
+            .and_then(|_| checked_ptr("snd_seq_client_info_malloc", p))
+            .map(ClientInfo)
     }
 
     // Not sure if it's useful for this one to be public.
     fn set_client(&self, client: i32) {
-        unsafe { alsa::snd_seq_client_info_set_client(self.0, client as c_int) };
+        unsafe { alsa::snd_seq_client_info_set_client(self.0.as_ptr(), client as c_int) };
     }
 
     pub fn get_client(&self) -> i32 {
-        unsafe { alsa::snd_seq_client_info_get_client(self.0) as i32 }
+        unsafe { alsa::snd_seq_client_info_get_client(self.0.as_ptr()) as i32 }
     }
 
     pub fn get_name(&self) -> Result<&str> {
-        let c = unsafe { alsa::snd_seq_client_info_get_name(self.0) };
+        let c = unsafe { alsa::snd_seq_client_info_get_name(self.0.as_ptr()) };
         from_const("snd_seq_client_info_get_name", c)
     }
 
     pub fn get_card(&self) -> Result<i32> {
-        acheck!(snd_seq_client_info_get_card(self.0))
+        acheck!(snd_seq_client_info_get_card(self.0.as_ptr()))
     }
 }
 
@@ -302,7 +306,7 @@ impl<'a> Iterator for ClientIter<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let z = ClientInfo::new().unwrap();
         z.set_client(self.1);
-        let r = unsafe { alsa::snd_seq_query_next_client((self.0).0, z.0) };
+        let r = unsafe { alsa::snd_seq_query_next_client((self.0).0, z.0.as_ptr()) };
         if r < 0 { self.1 = -1; return None };
         self.1 = z.get_client();
         Some(z)
@@ -310,71 +314,73 @@ impl<'a> Iterator for ClientIter<'a> {
 }
 
 /// [snd_seq_port_info_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_port.html) wrapper
-pub struct PortInfo(*mut alsa::snd_seq_port_info_t);
+pub struct PortInfo(NonNull<alsa::snd_seq_port_info_t>);
 
 unsafe impl Send for PortInfo {}
 
 impl Drop for PortInfo {
     fn drop(&mut self) {
-        unsafe { alsa::snd_seq_port_info_free(self.0) };
+        unsafe { alsa::snd_seq_port_info_free(self.0.as_ptr()) };
     }
 }
 
 impl PortInfo {
     fn new() -> Result<Self> {
         let mut p = ptr::null_mut();
-        acheck!(snd_seq_port_info_malloc(&mut p)).map(|_| PortInfo(p))
+        acheck!(snd_seq_port_info_malloc(&mut p))
+            .and_then(|_| checked_ptr("snd_seq_port_info_malloc", p))
+            .map(PortInfo)
     }
 
     /// Creates a new PortInfo with all fields set to zero.
     pub fn empty() -> Result<Self> {
         let z = Self::new()?;
-        unsafe { ptr::write_bytes(z.0 as *mut u8, 0, alsa::snd_seq_port_info_sizeof()) };
+        unsafe { ptr::write_bytes(z.0.as_ptr().cast::<u8>(), 0, alsa::snd_seq_port_info_sizeof()) };
         Ok(z)
     }
 
     pub fn get_client(&self) -> i32 {
-        unsafe { alsa::snd_seq_port_info_get_client(self.0) as i32 }
+        unsafe { alsa::snd_seq_port_info_get_client(self.0.as_ptr()) as i32 }
     }
 
     pub fn get_port(&self) -> i32 {
-        unsafe { alsa::snd_seq_port_info_get_port(self.0) as i32 }
+        unsafe { alsa::snd_seq_port_info_get_port(self.0.as_ptr()) as i32 }
     }
 
     // Not sure if it's useful for this one to be public.
     fn set_client(&self, client: i32) {
-        unsafe { alsa::snd_seq_port_info_set_client(self.0, client as c_int) };
+        unsafe { alsa::snd_seq_port_info_set_client(self.0.as_ptr(), client as c_int) };
     }
 
     // Not sure if it's useful for this one to be public.
     fn set_port(&self, port: i32) {
-        unsafe { alsa::snd_seq_port_info_set_port(self.0, port as c_int) };
+        unsafe { alsa::snd_seq_port_info_set_port(self.0.as_ptr(), port as c_int) };
     }
 
     pub fn get_name(&self) -> Result<&str> {
-        let c = unsafe { alsa::snd_seq_port_info_get_name(self.0) };
+        let c = unsafe { alsa::snd_seq_port_info_get_name(self.0.as_ptr()) };
         from_const("snd_seq_port_info_get_name", c)
     }
 
     pub fn set_name(&mut self, name: &CStr) {
         // Note: get_name returns an interior reference, so this one must take &mut self
-        unsafe { alsa::snd_seq_port_info_set_name(self.0, name.as_ptr()) };
+        unsafe { alsa::snd_seq_port_info_set_name(self.0.as_ptr(), name.as_ptr()) };
     }
 
     pub fn get_capability(&self) -> PortCap {
-        PortCap::from_bits_truncate(unsafe { alsa::snd_seq_port_info_get_capability(self.0) as u32 })
+        PortCap::from_bits_truncate(unsafe { alsa::snd_seq_port_info_get_capability(self.0.as_ptr()) as u32 })
     }
 
     pub fn get_type(&self) -> PortType {
-        PortType::from_bits_truncate(unsafe { alsa::snd_seq_port_info_get_type(self.0) as u32 })
+        PortType::from_bits_truncate(unsafe { alsa::snd_seq_port_info_get_type(self.0.as_ptr()) as u32 })
     }
 
     pub fn set_capability(&self, c: PortCap) {
-        unsafe { alsa::snd_seq_port_info_set_capability(self.0, c.bits() as c_uint) }
+        unsafe { alsa::snd_seq_port_info_set_capability(self.0.as_ptr(), c.bits() as c_uint) }
     }
 
     pub fn set_type(&self, c: PortType) {
-        unsafe { alsa::snd_seq_port_info_set_type(self.0, c.bits() as c_uint) }
+        unsafe { alsa::snd_seq_port_info_set_type(self.0.as_ptr(), c.bits() as c_uint) }
     }
 
     /// Returns an Addr containing this PortInfo's client and port id.
@@ -385,23 +391,23 @@ impl PortInfo {
         }
     }
 
-    pub fn get_midi_channels(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_midi_channels(self.0) as i32 } }
-    pub fn get_midi_voices(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_midi_voices(self.0) as i32 } }
-    pub fn get_synth_voices(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_synth_voices(self.0) as i32 } }
-    pub fn get_read_use(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_read_use(self.0) as i32 } }
-    pub fn get_write_use(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_write_use(self.0) as i32 } }
-    pub fn get_port_specified(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_port_specified(self.0) == 1 } }
-    pub fn get_timestamping(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_timestamping(self.0) == 1 } }
-    pub fn get_timestamp_real(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_timestamp_real(self.0) == 1 } }
-    pub fn get_timestamp_queue(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_timestamp_queue(self.0) as i32 } }
+    pub fn get_midi_channels(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_midi_channels(self.0.as_ptr()) as i32 } }
+    pub fn get_midi_voices(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_midi_voices(self.0.as_ptr()) as i32 } }
+    pub fn get_synth_voices(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_synth_voices(self.0.as_ptr()) as i32 } }
+    pub fn get_read_use(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_read_use(self.0.as_ptr()) as i32 } }
+    pub fn get_write_use(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_write_use(self.0.as_ptr()) as i32 } }
+    pub fn get_port_specified(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_port_specified(self.0.as_ptr()) == 1 } }
+    pub fn get_timestamping(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_timestamping(self.0.as_ptr()) == 1 } }
+    pub fn get_timestamp_real(&self) -> bool { unsafe { alsa::snd_seq_port_info_get_timestamp_real(self.0.as_ptr()) == 1 } }
+    pub fn get_timestamp_queue(&self) -> i32 { unsafe { alsa::snd_seq_port_info_get_timestamp_queue(self.0.as_ptr()) as i32 } }
 
-    pub fn set_midi_channels(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_midi_channels(self.0, value as c_int) } }
-    pub fn set_midi_voices(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_midi_voices(self.0, value as c_int) } }
-    pub fn set_synth_voices(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_synth_voices(self.0, value as c_int) } }
-    pub fn set_port_specified(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_port_specified(self.0, if value { 1 } else { 0 } ) } }
-    pub fn set_timestamping(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_timestamping(self.0, if value { 1 } else { 0 } ) } }
-    pub fn set_timestamp_real(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_timestamp_real(self.0, if value { 1 } else { 0 } ) } }
-    pub fn set_timestamp_queue(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_timestamp_queue(self.0, value as c_int) } }
+    pub fn set_midi_channels(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_midi_channels(self.0.as_ptr(), value as c_int) } }
+    pub fn set_midi_voices(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_midi_voices(self.0.as_ptr(), value as c_int) } }
+    pub fn set_synth_voices(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_synth_voices(self.0.as_ptr(), value as c_int) } }
+    pub fn set_port_specified(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_port_specified(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
+    pub fn set_timestamping(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_timestamping(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
+    pub fn set_timestamp_real(&self, value: bool) { unsafe { alsa::snd_seq_port_info_set_timestamp_real(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
+    pub fn set_timestamp_queue(&self, value: i32) { unsafe { alsa::snd_seq_port_info_set_timestamp_queue(self.0.as_ptr(), value as c_int) } }
 }
 
 impl fmt::Debug for PortInfo {
@@ -424,7 +430,7 @@ impl<'a> Iterator for PortIter<'a> {
         let z = PortInfo::new().unwrap();
         z.set_client(self.1);
         z.set_port(self.2);
-        let r = unsafe { alsa::snd_seq_query_next_port((self.0).0, z.0) };
+        let r = unsafe { alsa::snd_seq_query_next_port((self.0).0, z.0.as_ptr()) };
         if r < 0 { self.2 = -1; return None };
         self.2 = z.get_port();
         Some(z)
@@ -526,56 +532,58 @@ impl Addr {
 
 /// [snd_seq_port_subscribe_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_subscribe.html) wrapper
 #[derive(Debug)]
-pub struct PortSubscribe(*mut alsa::snd_seq_port_subscribe_t);
+pub struct PortSubscribe(NonNull<alsa::snd_seq_port_subscribe_t>);
 
 unsafe impl Send for PortSubscribe {}
 
 impl Drop for PortSubscribe {
-    fn drop(&mut self) { unsafe { alsa::snd_seq_port_subscribe_free(self.0) }; }
+    fn drop(&mut self) { unsafe { alsa::snd_seq_port_subscribe_free(self.0.as_ptr()) }; }
 }
 
 impl PortSubscribe {
     fn new() -> Result<Self> {
         let mut p = ptr::null_mut();
-        acheck!(snd_seq_port_subscribe_malloc(&mut p)).map(|_| PortSubscribe(p))
+        acheck!(snd_seq_port_subscribe_malloc(&mut p))
+            .and_then(|_| checked_ptr("snd_seq_port_subscribe_malloc", p))
+            .map(PortSubscribe)
     }
 
     /// Creates a new PortSubscribe with all fields set to zero.
     pub fn empty() -> Result<Self> {
         let z = Self::new()?;
-        unsafe { ptr::write_bytes(z.0 as *mut u8, 0, alsa::snd_seq_port_subscribe_sizeof()) };
+        unsafe { ptr::write_bytes(z.0.as_ptr().cast::<u8>(), 0, alsa::snd_seq_port_subscribe_sizeof()) };
         Ok(z)
     }
 
     pub fn get_sender(&self) -> Addr { unsafe {
-        let z = alsa::snd_seq_port_subscribe_get_sender(self.0);
+        let z = alsa::snd_seq_port_subscribe_get_sender(self.0.as_ptr());
         Addr { client: (*z).client as i32, port: (*z).port as i32 }
     } }
 
     pub fn get_dest(&self) -> Addr { unsafe {
-        let z = alsa::snd_seq_port_subscribe_get_dest(self.0);
+        let z = alsa::snd_seq_port_subscribe_get_dest(self.0.as_ptr());
         Addr { client: (*z).client as i32, port: (*z).port as i32 }
     } }
 
-    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_port_subscribe_get_queue(self.0) as i32 } }
-    pub fn get_exclusive(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_exclusive(self.0) == 1 } }
-    pub fn get_time_update(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_time_update(self.0) == 1 } }
-    pub fn get_time_real(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_time_real(self.0) == 1 } }
+    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_port_subscribe_get_queue(self.0.as_ptr()) as i32 } }
+    pub fn get_exclusive(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_exclusive(self.0.as_ptr()) == 1 } }
+    pub fn get_time_update(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_time_update(self.0.as_ptr()) == 1 } }
+    pub fn get_time_real(&self) -> bool { unsafe { alsa::snd_seq_port_subscribe_get_time_real(self.0.as_ptr()) == 1 } }
 
     pub fn set_sender(&self, value: Addr) {
         let z = alsa::snd_seq_addr_t { client: value.client as c_uchar, port: value.port as c_uchar };
-        unsafe { alsa::snd_seq_port_subscribe_set_sender(self.0, &z) };
+        unsafe { alsa::snd_seq_port_subscribe_set_sender(self.0.as_ptr(), &z) };
     }
 
     pub fn set_dest(&self, value: Addr) {
         let z = alsa::snd_seq_addr_t { client: value.client as c_uchar, port: value.port as c_uchar };
-        unsafe { alsa::snd_seq_port_subscribe_set_dest(self.0, &z) };
+        unsafe { alsa::snd_seq_port_subscribe_set_dest(self.0.as_ptr(), &z) };
     }
 
-    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_port_subscribe_set_queue(self.0, value as c_int) } }
-    pub fn set_exclusive(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_exclusive(self.0, if value { 1 } else { 0 } ) } }
-    pub fn set_time_update(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_time_update(self.0, if value { 1 } else { 0 } ) } }
-    pub fn set_time_real(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_time_real(self.0, if value { 1 } else { 0 } ) } }
+    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_port_subscribe_set_queue(self.0.as_ptr(), value as c_int) } }
+    pub fn set_exclusive(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_exclusive(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
+    pub fn set_time_update(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_time_update(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
+    pub fn set_time_real(&self, value: bool) { unsafe { alsa::snd_seq_port_subscribe_set_time_real(self.0.as_ptr(), if value { 1 } else { 0 } ) } }
 
 }
 
@@ -588,38 +596,40 @@ pub enum QuerySubsType {
 
 /// [snd_seq_query_subscribe_t](https://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_subscribe.html) wrapper
 //(kept private, functionality exposed by PortSubscribeIter)
-struct QuerySubscribe(*mut alsa::snd_seq_query_subscribe_t);
+struct QuerySubscribe(NonNull<alsa::snd_seq_query_subscribe_t>);
 
 unsafe impl Send for QuerySubscribe {}
 
 impl Drop for QuerySubscribe {
-    fn drop(&mut self) { unsafe { alsa::snd_seq_query_subscribe_free(self.0) } }
+    fn drop(&mut self) { unsafe { alsa::snd_seq_query_subscribe_free(self.0.as_ptr()) } }
 }
 
 impl QuerySubscribe {
     pub fn new() -> Result<Self> {
         let mut q = ptr::null_mut();
-        acheck!(snd_seq_query_subscribe_malloc(&mut q)).map(|_| QuerySubscribe(q))
+        acheck!(snd_seq_query_subscribe_malloc(&mut q))
+            .and_then(|_| checked_ptr("snd_seq_query_subscribe_malloc", q))
+            .map(QuerySubscribe)
     }
 
-    pub fn get_index(&self) -> i32 { unsafe { alsa::snd_seq_query_subscribe_get_index(self.0) as i32 } }
+    pub fn get_index(&self) -> i32 { unsafe { alsa::snd_seq_query_subscribe_get_index(self.0.as_ptr()) as i32 } }
     pub fn get_addr(&self) -> Addr { unsafe {
-        let a = &(*alsa::snd_seq_query_subscribe_get_addr(self.0));
+        let a = &(*alsa::snd_seq_query_subscribe_get_addr(self.0.as_ptr()));
         Addr { client: a.client as i32, port: a.port as i32 }
     } }
-    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_query_subscribe_get_queue(self.0) as i32 } }
-    pub fn get_exclusive(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_exclusive(self.0) == 1 } }
-    pub fn get_time_update(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_time_update(self.0) == 1 } }
-    pub fn get_time_real(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_time_real(self.0) == 1 } }
+    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_query_subscribe_get_queue(self.0.as_ptr()) as i32 } }
+    pub fn get_exclusive(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_exclusive(self.0.as_ptr()) == 1 } }
+    pub fn get_time_update(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_time_update(self.0.as_ptr()) == 1 } }
+    pub fn get_time_real(&self) -> bool { unsafe { alsa::snd_seq_query_subscribe_get_time_real(self.0.as_ptr()) == 1 } }
 
     pub fn set_root(&self, value: Addr) { unsafe {
         let a = alsa::snd_seq_addr_t { client: value.client as c_uchar, port: value.port as c_uchar};
-        alsa::snd_seq_query_subscribe_set_root(self.0, &a);
+        alsa::snd_seq_query_subscribe_set_root(self.0.as_ptr(), &a);
     } }
     pub fn set_type(&self, value: QuerySubsType) { unsafe {
-        alsa::snd_seq_query_subscribe_set_type(self.0, value as alsa::snd_seq_query_subs_type_t)
+        alsa::snd_seq_query_subscribe_set_type(self.0.as_ptr(), value as alsa::snd_seq_query_subs_type_t)
     } }
-    pub fn set_index(&self, value: i32) { unsafe { alsa::snd_seq_query_subscribe_set_index(self.0, value as c_int) } }
+    pub fn set_index(&self, value: i32) { unsafe { alsa::snd_seq_query_subscribe_set_index(self.0.as_ptr(), value as c_int) } }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -647,7 +657,7 @@ impl<'a> Iterator for PortSubscribeIter<'a> {
         query.set_type(self.query_subs_type);
         query.set_index(self.index);
 
-        let r = unsafe { alsa::snd_seq_query_port_subscribers((self.seq).0, query.0) };
+        let r = unsafe { alsa::snd_seq_query_port_subscribers((self.seq).0, query.0.as_ptr()) };
         if r < 0 {
             self.index = 0;
             return None;
@@ -1224,115 +1234,121 @@ alsa_enum!(
 
 /// [snd_seq_queue_tempo_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_queue.html) wrapper
 #[derive(Debug)]
-pub struct QueueTempo(*mut alsa::snd_seq_queue_tempo_t);
+pub struct QueueTempo(NonNull<alsa::snd_seq_queue_tempo_t>);
 
 unsafe impl Send for QueueTempo {}
 
 impl Drop for QueueTempo {
-    fn drop(&mut self) { unsafe { alsa::snd_seq_queue_tempo_free(self.0) } }
+    fn drop(&mut self) { unsafe { alsa::snd_seq_queue_tempo_free(self.0.as_ptr()) } }
 }
 
 impl QueueTempo {
     fn new() -> Result<Self> {
         let mut q = ptr::null_mut();
-        acheck!(snd_seq_queue_tempo_malloc(&mut q)).map(|_| QueueTempo(q))
+        acheck!(snd_seq_queue_tempo_malloc(&mut q))
+            .and_then(|_| checked_ptr("snd_seq_queue_tempo_malloc", q))
+            .map(QueueTempo)
     }
 
     /// Creates a new QueueTempo with all fields set to zero.
     pub fn empty() -> Result<Self> {
         let q = QueueTempo::new()?;
-        unsafe { ptr::write_bytes(q.0 as *mut u8, 0, alsa::snd_seq_queue_tempo_sizeof()) };
+        unsafe { ptr::write_bytes(q.0.as_ptr().cast::<u8>(), 0, alsa::snd_seq_queue_tempo_sizeof()) };
         Ok(q)
     }
 
-    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_queue_tempo_get_queue(self.0) as i32 } }
-    pub fn get_tempo(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_tempo(self.0) as u32 } }
-    pub fn get_ppq(&self) -> i32 { unsafe { alsa::snd_seq_queue_tempo_get_ppq(self.0) as i32 } }
-    pub fn get_skew(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_skew(self.0) as u32 } }
-    pub fn get_skew_base(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_skew_base(self.0) as u32 } }
+    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_queue_tempo_get_queue(self.0.as_ptr()) as i32 } }
+    pub fn get_tempo(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_tempo(self.0.as_ptr()) as u32 } }
+    pub fn get_ppq(&self) -> i32 { unsafe { alsa::snd_seq_queue_tempo_get_ppq(self.0.as_ptr()) as i32 } }
+    pub fn get_skew(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_skew(self.0.as_ptr()) as u32 } }
+    pub fn get_skew_base(&self) -> u32 { unsafe { alsa::snd_seq_queue_tempo_get_skew_base(self.0.as_ptr()) as u32 } }
 
-//    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_queue_tempo_set_queue(self.0, value as c_int) } }
-    pub fn set_tempo(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_tempo(self.0, value as c_uint) } }
-    pub fn set_ppq(&self, value: i32) { unsafe { alsa::snd_seq_queue_tempo_set_ppq(self.0, value as c_int) } }
-    pub fn set_skew(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_skew(self.0, value as c_uint) } }
-    pub fn set_skew_base(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_skew_base(self.0, value as c_uint) } }
+//    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_queue_tempo_set_queue(self.0.as_ptr(), value as c_int) } }
+    pub fn set_tempo(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_tempo(self.0.as_ptr(), value as c_uint) } }
+    pub fn set_ppq(&self, value: i32) { unsafe { alsa::snd_seq_queue_tempo_set_ppq(self.0.as_ptr(), value as c_int) } }
+    pub fn set_skew(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_skew(self.0.as_ptr(), value as c_uint) } }
+    pub fn set_skew_base(&self, value: u32) { unsafe { alsa::snd_seq_queue_tempo_set_skew_base(self.0.as_ptr(), value as c_uint) } }
 }
 
 /// [snd_seq_queue_status_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_queue.html) wrapper
 #[derive(Debug)]
-pub struct QueueStatus(*mut alsa::snd_seq_queue_status_t);
+pub struct QueueStatus(NonNull<alsa::snd_seq_queue_status_t>);
 
 unsafe impl Send for QueueStatus {}
 
 impl Drop for QueueStatus {
-    fn drop(&mut self) { unsafe { alsa::snd_seq_queue_status_free(self.0) } }
+    fn drop(&mut self) { unsafe { alsa::snd_seq_queue_status_free(self.0.as_ptr()) } }
 }
 
 impl QueueStatus {
     fn new() -> Result<Self> {
         let mut q = ptr::null_mut();
-        acheck!(snd_seq_queue_status_malloc(&mut q)).map(|_| QueueStatus(q))
+        acheck!(snd_seq_queue_status_malloc(&mut q))
+            .and_then(|_| checked_ptr("snd_seq_queue_status_malloc", q))
+            .map(QueueStatus)
     }
 
     /// Creates a new QueueStatus with all fields set to zero.
     pub fn empty() -> Result<Self> {
         let q = QueueStatus::new()?;
-        unsafe { ptr::write_bytes(q.0 as *mut u8, 0, alsa::snd_seq_queue_status_sizeof()) };
+        unsafe { ptr::write_bytes(q.0.as_ptr().cast::<u8>(), 0, alsa::snd_seq_queue_status_sizeof()) };
         Ok(q)
     }
 
-    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_queue_status_get_queue(self.0) as i32 } }
-    pub fn get_events(&self) -> i32 { unsafe { alsa::snd_seq_queue_status_get_events(self.0) as i32 } }
-    pub fn get_tick_time(&self) -> u32 { unsafe {alsa::snd_seq_queue_status_get_tick_time(self.0) as u32 } }
+    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_queue_status_get_queue(self.0.as_ptr()) as i32 } }
+    pub fn get_events(&self) -> i32 { unsafe { alsa::snd_seq_queue_status_get_events(self.0.as_ptr()) as i32 } }
+    pub fn get_tick_time(&self) -> u32 { unsafe {alsa::snd_seq_queue_status_get_tick_time(self.0.as_ptr()) as u32 } }
     pub fn get_real_time(&self) -> time::Duration { unsafe {
-        let t = &(*alsa::snd_seq_queue_status_get_real_time(self.0));
+        let t = &(*alsa::snd_seq_queue_status_get_real_time(self.0.as_ptr()));
         time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
     } }
-    pub fn get_status(&self) -> u32 { unsafe { alsa::snd_seq_queue_status_get_status(self.0) as u32 } }
+    pub fn get_status(&self) -> u32 { unsafe { alsa::snd_seq_queue_status_get_status(self.0.as_ptr()) as u32 } }
 }
 
 /// [snd_seq_remove_events_t](https://www.alsa-project.org/alsa-doc/alsa-lib/group___seq_event.html) wrapper
 #[derive(Debug)]
-pub struct RemoveEvents(*mut alsa::snd_seq_remove_events_t);
+pub struct RemoveEvents(NonNull<alsa::snd_seq_remove_events_t>);
 
 unsafe impl Send for RemoveEvents {}
 
 impl Drop for RemoveEvents {
-    fn drop(&mut self) { unsafe { alsa::snd_seq_remove_events_free(self.0) } }
+    fn drop(&mut self) { unsafe { alsa::snd_seq_remove_events_free(self.0.as_ptr()) } }
 }
 
 impl RemoveEvents {
     pub fn new() -> Result<Self> {
         let mut q = ptr::null_mut();
-        acheck!(snd_seq_remove_events_malloc(&mut q)).map(|_| RemoveEvents(q))
+        acheck!(snd_seq_remove_events_malloc(&mut q))
+            .and_then(|_| checked_ptr("snd_seq_remove_events_malloc", q))
+            .map(RemoveEvents)
     }
 
     pub fn get_condition(&self) -> Remove { unsafe {
-        Remove::from_bits_truncate(alsa::snd_seq_remove_events_get_condition(self.0) as u32)
+        Remove::from_bits_truncate(alsa::snd_seq_remove_events_get_condition(self.0.as_ptr()) as u32)
     } }
-    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_remove_events_get_queue(self.0) as i32 } }
+    pub fn get_queue(&self) -> i32 { unsafe { alsa::snd_seq_remove_events_get_queue(self.0.as_ptr()) as i32 } }
     pub fn get_time(&self) -> time::Duration { unsafe {
-        let d = ptr::read(alsa::snd_seq_remove_events_get_time(self.0));
+        let d = ptr::read(alsa::snd_seq_remove_events_get_time(self.0.as_ptr()));
         let t = &d.time;
 
         time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
     } }
     pub fn get_dest(&self) -> Addr { unsafe {
-        let a = &(*alsa::snd_seq_remove_events_get_dest(self.0));
+        let a = &(*alsa::snd_seq_remove_events_get_dest(self.0.as_ptr()));
 
         Addr { client: a.client as i32, port: a.port as i32 }
     } }
-    pub fn get_channel(&self) -> i32 { unsafe { alsa::snd_seq_remove_events_get_channel(self.0) as i32 } }
+    pub fn get_channel(&self) -> i32 { unsafe { alsa::snd_seq_remove_events_get_channel(self.0.as_ptr()) as i32 } }
     pub fn get_event_type(&self) -> Result<EventType> { unsafe {
-        EventType::from_c_int(alsa::snd_seq_remove_events_get_event_type(self.0), "snd_seq_remove_events_get_event_type")
+        EventType::from_c_int(alsa::snd_seq_remove_events_get_event_type(self.0.as_ptr()), "snd_seq_remove_events_get_event_type")
     } }
-    pub fn get_tag(&self) -> u8 { unsafe { alsa::snd_seq_remove_events_get_tag(self.0) as u8 } }
+    pub fn get_tag(&self) -> u8 { unsafe { alsa::snd_seq_remove_events_get_tag(self.0.as_ptr()) as u8 } }
 
 
     pub fn set_condition(&self, value: Remove) { unsafe {
-        alsa::snd_seq_remove_events_set_condition(self.0, value.bits() as c_uint);
+        alsa::snd_seq_remove_events_set_condition(self.0.as_ptr(), value.bits() as c_uint);
     } }
-    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_remove_events_set_queue(self.0, value as c_int) } }
+    pub fn set_queue(&self, value: i32) { unsafe { alsa::snd_seq_remove_events_set_queue(self.0.as_ptr(), value as c_int) } }
     pub fn set_time(&self, value: time::Duration) { unsafe {
         let mut d: alsa::snd_seq_timestamp_t = mem::zeroed();
         let t = &mut d.time;
@@ -1340,51 +1356,53 @@ impl RemoveEvents {
         t.tv_sec = value.as_secs() as c_uint;
         t.tv_nsec = value.subsec_nanos() as c_uint;
 
-        alsa::snd_seq_remove_events_set_time(self.0, &d);
+        alsa::snd_seq_remove_events_set_time(self.0.as_ptr(), &d);
     } }
     pub fn set_dest(&self, value: Addr) { unsafe {
         let a = alsa::snd_seq_addr_t { client: value.client as c_uchar, port: value.port as c_uchar};
 
-        alsa::snd_seq_remove_events_set_dest(self.0, &a);
+        alsa::snd_seq_remove_events_set_dest(self.0.as_ptr(), &a);
     } }
-    pub fn set_channel(&self, value: i32) { unsafe { alsa::snd_seq_remove_events_set_channel(self.0, value as c_int) } }
-    pub fn set_event_type(&self, value: EventType) { unsafe { alsa::snd_seq_remove_events_set_event_type(self.0, value as i32); } }
-    pub fn set_tag(&self, value: u8) { unsafe { alsa::snd_seq_remove_events_set_tag(self.0, value as c_int) } }
+    pub fn set_channel(&self, value: i32) { unsafe { alsa::snd_seq_remove_events_set_channel(self.0.as_ptr(), value as c_int) } }
+    pub fn set_event_type(&self, value: EventType) { unsafe { alsa::snd_seq_remove_events_set_event_type(self.0.as_ptr(), value as i32); } }
+    pub fn set_tag(&self, value: u8) { unsafe { alsa::snd_seq_remove_events_set_tag(self.0.as_ptr(), value as c_int) } }
 }
 
 /// [snd_midi_event_t](http://www.alsa-project.org/alsa-doc/alsa-lib/group___m_i_d_i___event.html) Wrapper
 ///
 /// Sequencer event <-> MIDI byte stream coder
 #[derive(Debug)]
-pub struct MidiEvent(*mut alsa::snd_midi_event_t);
+pub struct MidiEvent(NonNull<alsa::snd_midi_event_t>);
 
 impl Drop for MidiEvent {
-    fn drop(&mut self) { unsafe { alsa::snd_midi_event_free(self.0) } }
+    fn drop(&mut self) { unsafe { alsa::snd_midi_event_free(self.0.as_ptr()) } }
 }
 
 impl MidiEvent {
     pub fn new(bufsize: u32) -> Result<MidiEvent> {
         let mut q = ptr::null_mut();
-        acheck!(snd_midi_event_new(bufsize as size_t, &mut q)).map(|_| MidiEvent(q))
+        acheck!(snd_midi_event_new(bufsize as size_t, &mut q))
+            .and_then(|_| checked_ptr("snd_midi_event_new", q))
+            .map(MidiEvent)
     }
 
-    pub fn resize_buffer(&self, bufsize: u32) -> Result<()> { acheck!(snd_midi_event_resize_buffer(self.0, bufsize as size_t)).map(|_| ()) }
+    pub fn resize_buffer(&self, bufsize: u32) -> Result<()> { acheck!(snd_midi_event_resize_buffer(self.0.as_ptr(), bufsize as size_t)).map(|_| ()) }
 
     /// Note: this corresponds to snd_midi_event_no_status, but on and off are switched.
     ///
     /// Alsa-lib is a bit confusing here. Anyhow, set "enable" to true to enable running status.
-    pub fn enable_running_status(&self, enable: bool) { unsafe { alsa::snd_midi_event_no_status(self.0, if enable {0} else {1}) } }
+    pub fn enable_running_status(&self, enable: bool) { unsafe { alsa::snd_midi_event_no_status(self.0.as_ptr(), if enable {0} else {1}) } }
 
     /// Resets both encoder and decoder
-    pub fn init(&self) { unsafe { alsa::snd_midi_event_init(self.0) } }
+    pub fn init(&self) { unsafe { alsa::snd_midi_event_init(self.0.as_ptr()) } }
 
-    pub fn reset_encode(&self) { unsafe { alsa::snd_midi_event_reset_encode(self.0) } }
+    pub fn reset_encode(&self) { unsafe { alsa::snd_midi_event_reset_encode(self.0.as_ptr()) } }
 
-    pub fn reset_decode(&self) { unsafe { alsa::snd_midi_event_reset_decode(self.0) } }
+    pub fn reset_decode(&self) { unsafe { alsa::snd_midi_event_reset_decode(self.0.as_ptr()) } }
 
     pub fn decode(&self, buf: &mut [u8], ev: &mut Event) -> Result<usize> {
         ev.ensure_buf();
-        acheck!(snd_midi_event_decode(self.0, buf.as_mut_ptr() as *mut c_uchar, buf.len() as c_long, &ev.0)).map(|r| r as usize)
+        acheck!(snd_midi_event_decode(self.0.as_ptr(), buf.as_mut_ptr() as *mut c_uchar, buf.len() as c_long, &ev.0)).map(|r| r as usize)
     }
 
     /// In case of success, returns a tuple of (bytes consumed from buf, found Event).
@@ -1394,7 +1412,7 @@ impl MidiEvent {
         // buffer). We make this safe by taking self by unique reference and coupling it to
         // the event's lifetime.
         let mut ev = unsafe { mem::zeroed() };
-        let r = acheck!(snd_midi_event_encode(self.0, buf.as_ptr() as *const c_uchar, buf.len() as c_long, &mut ev))?;
+        let r = acheck!(snd_midi_event_encode(self.0.as_ptr(), buf.as_ptr() as *const c_uchar, buf.len() as c_long, &mut ev))?;
         let e = if ev.type_ == alsa::SND_SEQ_EVENT_NONE as u8 {
                 None
             } else {

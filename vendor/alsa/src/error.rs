@@ -3,7 +3,7 @@
 use libc::{c_char, c_int, c_void, free};
 use core::error::Error as StdError;
 use core::ffi::CStr;
-use core::{fmt, str};
+use core::{fmt, ptr::NonNull, str};
 use ::alloc::string::{String, ToString};
 
 /// ALSA error
@@ -16,6 +16,10 @@ use ::alloc::string::{String, ToString};
 pub struct Error(&'static str, c_int);
 
 pub type Result<T> = ::core::result::Result<T, Error>;
+
+pub(crate) fn checked_ptr<T>(func: &'static str, ptr: *mut T) -> Result<NonNull<T>> {
+    NonNull::new(ptr).ok_or_else(|| Error::new(func, libc::EFAULT))
+}
 
 #[cfg(not(feature = "std"))]
 extern "C" {
@@ -215,6 +219,17 @@ impl From<Error> for fmt::Error {
     fn from(_: Error) -> fmt::Error {
         fmt::Error
     }
+}
+
+#[test]
+fn checked_ptr_rejects_null_and_accepts_non_null() {
+    let error = checked_ptr::<u8>("test", core::ptr::null_mut()).unwrap_err();
+    assert_eq!(error.func(), "test");
+    assert_eq!(error.errno(), libc::EFAULT);
+
+    let mut value = 0u8;
+    let pointer = &mut value as *mut u8;
+    assert_eq!(checked_ptr("test", pointer).unwrap().as_ptr(), pointer);
 }
 
 #[test]
