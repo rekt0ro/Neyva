@@ -171,7 +171,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: neyva-x86_64-binary
+          name: build-neyva-x86_64-binary
           path: target/release/neyva
           if-no-files-found: error
           retention-days: 7
@@ -191,7 +191,7 @@ jobs:
       - name: Download tested binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: neyva-x86_64-binary
+          name: build-neyva-x86_64-binary
           path: artifact
 
       - name: Build and verify DEB and tar.gz
@@ -217,10 +217,10 @@ jobs:
           test -n "$PACKAGE_VERSION"
 
           DEB_VERSION="${PACKAGE_VERSION//-/~}"
-          DEB_NAME="neyva_${DEB_VERSION}_amd64.deb"
+          DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
           ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
-          ARCHIVE_NAME="neyva_${ARCHIVE_VERSION}_linux_amd64.tar.gz"
-          ARCHIVE_DIRECTORY="neyva-${PACKAGE_VERSION}-linux-amd64"
+          ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
+          ARCHIVE_DIRECTORY="Neyva-${PACKAGE_VERSION}-linux-x86_64"
           GLIBC_VERSION="$(readelf --version-info "$BINARY" |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' |
             sed 's/^GLIBC_//' |
@@ -364,7 +364,7 @@ jobs:
       - name: Upload DEB and tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: neyva-deb-and-tarball
+          name: release-neyva-deb-and-tarball
           path: |
             dist/*.deb
             dist/*.tar.gz
@@ -405,7 +405,7 @@ jobs:
       - name: Download tested binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: neyva-x86_64-binary
+          name: build-neyva-x86_64-binary
           path: artifact
 
       - name: Build and verify RPM
@@ -535,14 +535,15 @@ jobs:
               <<< "$RPM_FILE_FLAGS"
           done
 
-          cp "$RPM_PATH" "$GITHUB_WORKSPACE/dist/"
-          rpm -qpl "$GITHUB_WORKSPACE/dist/$(basename "$RPM_PATH")"
-          printf 'Built and verified %s.\n' "$(basename "$RPM_PATH")"
+          RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
+          cp "$RPM_PATH" "$GITHUB_WORKSPACE/dist/$RPM_NAME"
+          rpm -qpl "$GITHUB_WORKSPACE/dist/$RPM_NAME"
+          printf 'Built and verified %s.\n' "$RPM_NAME"
 
       - name: Upload RPM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: neyva-rpm
+          name: release-neyva-rpm
           path: dist/*.rpm
           if-no-files-found: error
           retention-days: 7
@@ -562,18 +563,28 @@ jobs:
       - name: Download release packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: neyva-*
+          pattern: release-neyva-*
           path: dist
           merge-multiple: true
 
-      - name: Verify assets and create checksums
+      - name: Verify release assets
         run: |
           set -euo pipefail
+          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
+          DEB_VERSION="${PACKAGE_VERSION//-/~}"
+          ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
+          EXPECTED_ASSETS=(
+            "Neyva-${DEB_VERSION}-x86_64.deb"
+            "Neyva-${PACKAGE_VERSION}-x86_64.rpm"
+            "Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
+          )
           shopt -s nullglob
           ASSETS=(dist/*.deb dist/*.rpm dist/*.tar.gz)
           test "${#ASSETS[@]}" -eq 3
-          (cd dist && sha256sum neyva_*.deb neyva-*.rpm neyva_*.tar.gz > SHA256SUMS)
-          ASSETS+=(dist/SHA256SUMS)
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 3
+          for asset in "${EXPECTED_ASSETS[@]}"; do
+            test -s "dist/$asset"
+          done
           printf '%s\n' "${ASSETS[@]}"
 
       - name: Publish release assets
@@ -581,6 +592,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
+          DEB_VERSION="${PACKAGE_VERSION//-/~}"
+          ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
+          DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
+          RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
+          ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
+
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
             test "$(jq -r '.tagName' <<< "$existing_release")" = "$GITHUB_REF_NAME"
@@ -592,15 +610,28 @@ jobs:
             fi
             test "$(jq -r '.isPrerelease' <<< "$existing_release")" = "$expected_prerelease"
 
-            asset_count="$(jq -r '.assets | length' <<< "$existing_release")"
-            if [[ "$asset_count" != 0 ]]; then
-              printf 'Release %s already contains assets; refusing to overwrite it.\\n' "$GITHUB_REF_NAME" >&2
-              exit 1
-            fi
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+            updated_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets)"
+            while IFS= read -r asset_id; do
+              [[ -n "$asset_id" ]] || continue
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" >/dev/null
+            done < <(
+              jq -r --arg deb "$DEB_NAME" --arg rpm "$RPM_NAME" --arg tar "$ARCHIVE_NAME" '
+                .assets[]
+                | select(.name != $deb and .name != $rpm and .name != $tar)
+                | .id
+              ' <<< "$updated_release"
+            )
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
           else
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest
           fi
+
+          final_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
+          test "$(jq -r '.tagName' <<< "$final_release")" = "$GITHUB_REF_NAME"
+          test "$(jq -r '.assets | length' <<< "$final_release")" = 3
+          for asset_name in "$DEB_NAME" "$RPM_NAME" "$ARCHIVE_NAME"; do
+            jq -e --arg name "$asset_name" '.assets[] | select(.name == $name)' <<< "$final_release" >/dev/null
+          done
