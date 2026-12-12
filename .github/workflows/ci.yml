@@ -615,13 +615,16 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
             updated_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets)"
+            LEGACY_DEB_NAME="neyva_${DEB_VERSION}_amd64.deb"
+            LEGACY_RPM_NAME="neyva-${PACKAGE_VERSION}-1.fc44.x86_64.rpm"
+            LEGACY_ARCHIVE_NAME="neyva_${ARCHIVE_VERSION}_linux_amd64.tar.gz"
             while IFS= read -r asset_id; do
               [[ -n "$asset_id" ]] || continue
               gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" >/dev/null
             done < <(
-              jq -r --arg deb "$DEB_NAME" --arg rpm "$RPM_NAME" --arg tar "$ARCHIVE_NAME" --arg sums "$CHECKSUMS_NAME" '
+              jq -r --arg binary "neyva" --arg deb "$LEGACY_DEB_NAME" --arg rpm "$LEGACY_RPM_NAME" --arg tar "$LEGACY_ARCHIVE_NAME" '
                 .assets[]
-                | select(.name != $deb and .name != $rpm and .name != $tar and .name != $sums)
+                | select(.name == $binary or .name == $deb or .name == $rpm or .name == $tar)
                 | .id
               ' <<< "$updated_release"
             )
