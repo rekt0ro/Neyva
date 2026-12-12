@@ -6,7 +6,7 @@ on:
       - "**"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sign-${{ github.ref }}
@@ -16,6 +16,8 @@ jobs:
   sign:
     name: GPG sign branch tip
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       signed_sha: ${{ steps.sign.outputs.signed_sha }}
     timeout-minutes: 15
@@ -178,6 +180,8 @@ jobs:
   validate-signed-commit:
     name: Validate signed commit
     needs: sign
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
     with:
       expected_sha: ${{ needs.sign.outputs.signed_sha }}
