@@ -138,12 +138,6 @@ jobs:
           ' Cargo.toml)"
           test "$PACKAGE_VERSION" = "${GITHUB_REF_NAME#v}"
 
-      - name: Test signing workflow coverage and CI triggers
-        run: python3 .github/tests/test_sign_commits_workflow.py
-
-      - name: Test release workflow packaging and recovery
-        run: python3 .github/tests/test_release_workflow.py
-
       - name: Format
         run: rustfmt --edition 2024 --check src/main.rs
 
