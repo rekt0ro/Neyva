@@ -217,10 +217,10 @@ jobs:
           test -n "$PACKAGE_VERSION"
 
           DEB_VERSION="${PACKAGE_VERSION//-/~}"
-          DEB_NAME="neyva_${DEB_VERSION}_amd64.deb"
+          DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
           ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
-          ARCHIVE_NAME="neyva_${ARCHIVE_VERSION}_linux_amd64.tar.gz"
-          ARCHIVE_DIRECTORY="neyva-${PACKAGE_VERSION}-linux-amd64"
+          ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-x86_64.tar.gz"
+          ARCHIVE_DIRECTORY="Neyva-${PACKAGE_VERSION}-x86_64"
           GLIBC_VERSION="$(readelf --version-info "$BINARY" |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' |
             sed 's/^GLIBC_//' |
@@ -535,9 +535,10 @@ jobs:
               <<< "$RPM_FILE_FLAGS"
           done
 
-          cp "$RPM_PATH" "$GITHUB_WORKSPACE/dist/"
-          rpm -qpl "$GITHUB_WORKSPACE/dist/$(basename "$RPM_PATH")"
-          printf 'Built and verified %s.\n' "$(basename "$RPM_PATH")"
+          RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
+          cp "$RPM_PATH" "$GITHUB_WORKSPACE/dist/$RPM_NAME"
+          rpm -qpl "$GITHUB_WORKSPACE/dist/$RPM_NAME"
+          printf 'Built and verified %s.\n' "$RPM_NAME"
 
       - name: Upload RPM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -559,20 +560,31 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download release packages
+      - name: Download DEB and tar.gz packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: neyva-*
+          name: neyva-deb-and-tarball
           path: dist
-          merge-multiple: true
+
+      - name: Download RPM package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: neyva-rpm
+          path: dist
 
       - name: Verify assets and create checksums
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          ASSETS=(dist/*.deb dist/*.rpm dist/*.tar.gz)
-          test "${#ASSETS[@]}" -eq 3
-          (cd dist && sha256sum neyva_*.deb neyva-*.rpm neyva_*.tar.gz > SHA256SUMS)
+          VERSION="${GITHUB_REF_NAME#v}"
+          DEB_NAME="Neyva-${VERSION}-x86_64.deb"
+          RPM_NAME="Neyva-${VERSION}-x86_64.rpm"
+          TAR_NAME="Neyva-${VERSION}-x86_64.tar.gz"
+          ASSETS=("dist/$DEB_NAME" "dist/$RPM_NAME" "dist/$TAR_NAME")
+          for asset in "${ASSETS[@]}"; do
+            test -s "$asset"
+          done
+          test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 3
+          (cd dist && sha256sum "$DEB_NAME" "$RPM_NAME" "$TAR_NAME" > SHA256SUMS)
           ASSETS+=(dist/SHA256SUMS)
           printf '%s\n' "${ASSETS[@]}"
 
