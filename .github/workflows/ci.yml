@@ -573,11 +573,10 @@ jobs:
           PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
           DEB_VERSION="${PACKAGE_VERSION//-/~}"
           ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
-          EXPECTED_ASSETS=(
-            "Neyva-${DEB_VERSION}-x86_64.deb"
-            "Neyva-${PACKAGE_VERSION}-x86_64.rpm"
-            "Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
-          )
+          DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
+          RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
+          ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
+          EXPECTED_ASSETS=("$DEB_NAME" "$RPM_NAME" "$ARCHIVE_NAME")
           shopt -s nullglob
           ASSETS=(dist/*.deb dist/*.rpm dist/*.tar.gz)
           test "${#ASSETS[@]}" -eq 3
@@ -585,7 +584,9 @@ jobs:
           for asset in "${EXPECTED_ASSETS[@]}"; do
             test -s "dist/$asset"
           done
-          printf '%s\n' "${ASSETS[@]}"
+          (cd dist && sha256sum "${EXPECTED_ASSETS[@]}" > SHA256SUMS)
+          test -s dist/SHA256SUMS
+          printf '%s\n' "${ASSETS[@]}" dist/SHA256SUMS
 
       - name: Publish release assets
         env:
@@ -598,6 +599,7 @@ jobs:
           DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
           RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
           ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-linux-x86_64.tar.gz"
+          CHECKSUMS_NAME="SHA256SUMS"
 
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
@@ -617,9 +619,9 @@ jobs:
               [[ -n "$asset_id" ]] || continue
               gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" >/dev/null
             done < <(
-              jq -r --arg deb "$DEB_NAME" --arg rpm "$RPM_NAME" --arg tar "$ARCHIVE_NAME" '
+              jq -r --arg deb "$DEB_NAME" --arg rpm "$RPM_NAME" --arg tar "$ARCHIVE_NAME" --arg sums "$CHECKSUMS_NAME" '
                 .assets[]
-                | select(.name != $deb and .name != $rpm and .name != $tar)
+                | select(.name != $deb and .name != $rpm and .name != $tar and .name != $sums)
                 | .id
               ' <<< "$updated_release"
             )
@@ -631,7 +633,7 @@ jobs:
 
           final_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
           test "$(jq -r '.tagName' <<< "$final_release")" = "$GITHUB_REF_NAME"
-          test "$(jq -r '.assets | length' <<< "$final_release")" = 3
-          for asset_name in "$DEB_NAME" "$RPM_NAME" "$ARCHIVE_NAME"; do
+          test "$(jq -r '.assets | length' <<< "$final_release")" = 4
+          for asset_name in "$DEB_NAME" "$RPM_NAME" "$ARCHIVE_NAME" "$CHECKSUMS_NAME"; do
             jq -e --arg name "$asset_name" '.assets[] | select(.name == $name)' <<< "$final_release" >/dev/null
           done
