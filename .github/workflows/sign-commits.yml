@@ -218,5 +218,5 @@ jobs:
             -f state="$state" \
             -f target_url="$RUN_URL" \
             -f description="$description" \
-            -f context="CI / Signed commit"
+            -f context="CI / Signed commit" >/dev/null
           test "$CI_RESULT" = success
