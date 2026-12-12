@@ -47,18 +47,27 @@ jobs:
         id: apt-cache-window
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare APT archive cache
+        run: mkdir -p "/tmp/neyva-apt-archives/partial"
+
       - name: Cache APT packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: /var/cache/apt/archives/*.deb
-          key: ubuntu-26.04-x86_64-apt-build-${{ steps.apt-cache-window.outputs.week }}
+          path: /tmp/neyva-apt-archives
+          key: ubuntu-26.04-x86_64-apt-archives-v3-build-${{ steps.apt-cache-window.outputs.week }}
           restore-keys: |
-            ubuntu-26.04-x86_64-apt-build-
+            ubuntu-26.04-x86_64-apt-archives-v3-build-
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
+          sudo chown _apt:root "/tmp/neyva-apt-archives/partial"
+          sudo chmod 0700 "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt test -w "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt touch "/tmp/neyva-apt-archives/partial/.apt-write-test"
+          sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"
+          sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update
+          sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" install --no-install-recommends -y \
             binutils \
             build-essential \
             clang \
@@ -71,6 +80,7 @@ jobs:
             libpipewire-0.3-dev \
             libsqlite3-dev \
             pkg-config
+          sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"
 
       - name: Verify platform and native dependency versions
         run: |
@@ -576,8 +586,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            existing_release="$(gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,assets)"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
             test "$(jq -r '.tagName' <<< "$existing_release")" = "$GITHUB_REF_NAME"
             test "$(jq -r '.isDraft' <<< "$existing_release")" = false
 
@@ -593,9 +603,9 @@ jobs:
               exit 1
             fi
 
-            gh release upload "$GITHUB_REF_NAME" dist/*
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
           elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --prerelease
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --latest
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest
           fi

@@ -47,19 +47,53 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('libasound2t64 | libasound2', package_text)
         self.assertIn('PipeWire client library 0.3.50 or newer.', package_text)
 
+    def test_apt_archive_cache_uses_a_runner_writable_directory(self):
+        verify_text = '\n'.join(self.verify_job)
+
+        self.assertIn('mkdir -p "/tmp/neyva-apt-archives/partial"', verify_text)
+        self.assertIn('path: /tmp/neyva-apt-archives', verify_text)
+        self.assertIn('ubuntu-26.04-x86_64-apt-archives-v3-build-${{ steps.apt-cache-window.outputs.week }}', verify_text)
+        self.assertIn('ubuntu-26.04-x86_64-apt-archives-v3-build-', verify_text)
+        self.assertIn('sudo chown _apt:root "/tmp/neyva-apt-archives/partial"', verify_text)
+        self.assertIn('sudo chmod 0700 "/tmp/neyva-apt-archives/partial"', verify_text)
+        self.assertIn('sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"', verify_text)
+        self.assertIn('sudo -u _apt test -w "/tmp/neyva-apt-archives/partial"', verify_text)
+        self.assertIn('sudo -u _apt touch "/tmp/neyva-apt-archives/partial/.apt-write-test"', verify_text)
+        self.assertIn('sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"', verify_text)
+        self.assertIn('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update', verify_text)
+        self.assertIn('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" install', verify_text)
+        self.assertIn('sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"', verify_text)
+
+        self.assertLess(verify_text.index('sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"'), verify_text.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update'))
+        self.assertLess(verify_text.index('sudo chown _apt:root "/tmp/neyva-apt-archives/partial"'), verify_text.index('sudo chmod 0700 "/tmp/neyva-apt-archives/partial"'))
+        self.assertLess(verify_text.index('sudo chmod 0700 "/tmp/neyva-apt-archives/partial"'), verify_text.index('sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"'))
+        self.assertLess(verify_text.index('sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"'), verify_text.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update'))
+        self.assertLess(verify_text.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" install'), verify_text.index('sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"'))
+        self.assertNotIn('/var/cache/apt/archives', verify_text)
+
     def test_empty_existing_release_can_receive_assets_without_clobbering(self):
         publish_text = '\n'.join(self.publish_job)
 
-        self.assertIn('existing_release="$(gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,assets)"', publish_text)
+        self.assertIn('existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"', publish_text)
         self.assertIn('test "$(jq -r \'.tagName\' <<< "$existing_release")" = "$GITHUB_REF_NAME"', publish_text)
         self.assertIn('test "$(jq -r \'.isDraft\' <<< "$existing_release")" = false', publish_text)
         self.assertIn('test "$(jq -r \'.isPrerelease\' <<< "$existing_release")" = "$expected_prerelease"', publish_text)
         self.assertIn('asset_count="$(jq -r \'.assets | length\' <<< "$existing_release")"', publish_text)
         self.assertIn('if [[ "$asset_count" != 0 ]]; then', publish_text)
-        self.assertIn('gh release upload "$GITHUB_REF_NAME" dist/*', publish_text)
+        self.assertIn('gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"', publish_text)
         self.assertNotIn('--clobber', publish_text)
-        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --prerelease', publish_text)
-        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --latest', publish_text)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease', publish_text)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest', publish_text)
+
+    def test_release_commands_use_an_explicit_repository_without_checkout(self):
+        publish_text = '\n'.join(self.publish_job)
+
+        self.assertNotIn('uses: actions/checkout', publish_text)
+        self.assertIn('if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then', publish_text)
+        self.assertIn('gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets', publish_text)
+        self.assertIn('gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"', publish_text)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease', publish_text)
+        self.assertIn('gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest', publish_text)
 
     def test_tarball_compression_and_validation_do_not_close_output_pipes(self):
         package_text = '\n'.join(self.deb_job)
