@@ -217,9 +217,8 @@ jobs:
           test -n "$PACKAGE_VERSION"
 
           DEB_VERSION="${PACKAGE_VERSION//-/~}"
-          DEB_NAME="Neyva-${DEB_VERSION}-x86_64.deb"
-          ARCHIVE_VERSION="${PACKAGE_VERSION//-/~}"
-          ARCHIVE_NAME="Neyva-${ARCHIVE_VERSION}-x86_64.tar.gz"
+          DEB_NAME="Neyva-${PACKAGE_VERSION}-x86_64.deb"
+          ARCHIVE_NAME="Neyva-${PACKAGE_VERSION}-x86_64.tar.gz"
           ARCHIVE_DIRECTORY="Neyva-${PACKAGE_VERSION}-x86_64"
           GLIBC_VERSION="$(readelf --version-info "$BINARY" |
             grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' |
