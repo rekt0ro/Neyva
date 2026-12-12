@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-blue">
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.0.3-blue">
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.0.3-green">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.92%2B-orange">
   <img alt="GTK4" src="https://img.shields.io/badge/GTK4-Libadwaita-4a86cf">
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux%20x86_64-lightgrey">
