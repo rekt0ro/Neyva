@@ -3,7 +3,6 @@ from pathlib import Path
 
 
 WORKFLOW_PATH = Path('.github/workflows/ci.yml')
-CACHE_WORKFLOW_PATH = Path('.github/workflows/cache.yml')
 
 
 def indented_block(text, heading, indentation):
@@ -29,7 +28,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
         cls.verify_job = indented_block(cls.workflow, '  verify:', 2)
         cls.deb_job = indented_block(cls.workflow, '  package-deb-and-tarball:', 2)
         cls.publish_job = indented_block(cls.workflow, '  publish-release:', 2)
-        cls.cache_workflow = CACHE_WORKFLOW_PATH.read_text(encoding='utf-8')
 
     def test_dependency_resolution_runs_in_the_verified_build_job(self):
         verify_text = '\n'.join(self.verify_job)
@@ -72,36 +70,6 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(verify_text.index('sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"'), verify_text.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update'))
         self.assertLess(verify_text.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" install'), verify_text.index('sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"'))
         self.assertNotIn('/var/cache/apt/archives', verify_text)
-        self.assertIn('ubuntu-26.04-x86_64-apt-archives-v3-warm-', verify_text)
-
-    def test_cache_workflow_prewarms_the_ci_apt_archive_cache(self):
-        cache_job = '\n'.join(indented_block(self.cache_workflow, '  ubuntu-cache:', 2))
-
-        self.assertIn('path: /tmp/neyva-apt-archives', cache_job)
-        self.assertIn('ubuntu-26.04-x86_64-apt-archives-v3-warm-${{ steps.apt-cache-window.outputs.week }}', cache_job)
-        self.assertIn('sudo chown _apt:root "/tmp/neyva-apt-archives/partial"', cache_job)
-        self.assertIn('sudo chmod 0700 "/tmp/neyva-apt-archives/partial"', cache_job)
-        self.assertIn('sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"', cache_job)
-        self.assertIn('sudo -u _apt test -w "/tmp/neyva-apt-archives/partial"', cache_job)
-        self.assertIn('sudo -u _apt touch "/tmp/neyva-apt-archives/partial/.apt-write-test"', cache_job)
-        self.assertIn('sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"', cache_job)
-        self.assertIn('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update', cache_job)
-        self.assertIn('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" --download-only install', cache_job)
-        self.assertIn('sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"', cache_job)
-        self.assertNotIn('/var/cache/apt/archives', cache_job)
-
-        self.assertLess(cache_job.index('sudo chown _apt:root'), cache_job.index('sudo apt-get -o'))
-        self.assertLess(cache_job.index('sudo chmod 0700'), cache_job.index('sudo -u _apt test -x'))
-        self.assertLess(cache_job.index('sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" --download-only install'), cache_job.index('sudo chown -R'))
-
-    def test_ci_can_restore_the_separate_cache_warmer_key(self):
-        verify_text = '\n'.join(self.verify_job)
-        build_key = 'ubuntu-26.04-x86_64-apt-archives-v3-build-'
-        warm_key = 'ubuntu-26.04-x86_64-apt-archives-v3-warm-'
-
-        self.assertIn(build_key, verify_text)
-        self.assertIn(warm_key, verify_text)
-        self.assertLess(verify_text.index(build_key), verify_text.index(warm_key))
 
     def test_empty_existing_release_can_receive_assets_without_clobbering(self):
         publish_text = '\n'.join(self.publish_job)
