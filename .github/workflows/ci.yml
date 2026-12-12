@@ -57,6 +57,7 @@ jobs:
           key: ubuntu-26.04-x86_64-apt-archives-v3-build-${{ steps.apt-cache-window.outputs.week }}
           restore-keys: |
             ubuntu-26.04-x86_64-apt-archives-v3-build-
+            ubuntu-26.04-x86_64-apt-archives-v3-warm-
 
       - name: Install system dependencies
         run: |

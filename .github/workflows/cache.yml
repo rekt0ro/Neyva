@@ -48,13 +48,16 @@ jobs:
           restore-keys: |
             ubuntu-26.04-rust-toolchain-
 
+      - name: Prepare APT archive cache
+        run: mkdir -p "/tmp/neyva-apt-archives/partial"
+
       - name: Cache APT packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: /var/cache/apt/archives/*.deb
-          key: ubuntu-26.04-x86_64-apt-build-${{ steps.apt-cache-window.outputs.week }}
+          path: /tmp/neyva-apt-archives
+          key: ubuntu-26.04-x86_64-apt-archives-v3-warm-${{ steps.apt-cache-window.outputs.week }}
           restore-keys: |
-            ubuntu-26.04-x86_64-apt-build-
+            ubuntu-26.04-x86_64-apt-archives-v3-warm-
 
       - name: Fetch Rust dependencies without building
         run: |
@@ -67,8 +70,27 @@ jobs:
       - name: Download Ubuntu build dependencies without installing
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get --download-only install --no-install-recommends -y             binutils             build-essential             clang             libadwaita-1-dev             libasound2-dev             libclang-dev             libgdk-pixbuf-2.0-dev             libgtk-4-dev             libpango1.0-dev             libpipewire-0.3-dev             libsqlite3-dev             pkg-config
+          sudo chown _apt:root "/tmp/neyva-apt-archives/partial"
+          sudo chmod 0700 "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt test -w "/tmp/neyva-apt-archives/partial"
+          sudo -u _apt touch "/tmp/neyva-apt-archives/partial/.apt-write-test"
+          sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"
+          sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update
+          sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" --download-only install --no-install-recommends -y \
+            binutils \
+            build-essential \
+            clang \
+            libadwaita-1-dev \
+            libasound2-dev \
+            libclang-dev \
+            libgdk-pixbuf-2.0-dev \
+            libgtk-4-dev \
+            libpango1.0-dev \
+            libpipewire-0.3-dev \
+            libsqlite3-dev \
+            pkg-config
+          sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"
 
   fedora-cache:
     name: Cache Fedora RPM build dependencies
