@@ -181,7 +181,7 @@ jobs:
     name: Validate signed commit
     needs: sign
     permissions:
-      contents: read
+      contents: write
     uses: ./.github/workflows/ci.yml
     with:
       expected_sha: ${{ needs.sign.outputs.signed_sha }}
