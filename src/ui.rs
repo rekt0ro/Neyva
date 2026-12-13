@@ -16562,21 +16562,21 @@ pub(crate) fn build(
             return;
         };
 
-        let clicked_inside_search = window.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(
-            |widget| {
-                widget == search_widget_for_click_away
-                    || widget.is_ancestor(&search_widget_for_click_away)
-            },
-        );
+        let clicked_inside_search =
+            window
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .is_some_and(|widget| {
+                    widget == search_widget_for_click_away
+                        || widget.is_ancestor(&search_widget_for_click_away)
+                });
         if clicked_inside_search {
             return;
         }
 
-        let search_has_focus =
-            gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
-                widget == search_widget_for_click_away
-                    || widget.is_ancestor(&search_widget_for_click_away)
-            });
+        let search_has_focus = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
+            widget == search_widget_for_click_away
+                || widget.is_ancestor(&search_widget_for_click_away)
+        });
         if search_has_focus {
             gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
         }
