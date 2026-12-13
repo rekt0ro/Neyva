@@ -21,9 +21,25 @@ jobs:
       statuses: write
     timeout-minutes: 120
     steps:
+      - name: Create GitHub App token
+        id: app-token
+        if: ${{ vars.NEYVA_CI_APP_CLIENT_ID != '' }}
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.NEYVA_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.NEYVA_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Warn when GitHub App credentials are not configured
+        if: ${{ vars.NEYVA_CI_APP_CLIENT_ID == '' }}
+        shell: bash
+        run: |
+          echo "::warning::NEYVA_CI_APP_CLIENT_ID and NEYVA_CI_APP_PRIVATE_KEY are required for automatic pull request checks after signing."
+
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
