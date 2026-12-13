@@ -267,6 +267,11 @@ jobs:
       image: fedora:44
     timeout-minutes: 60
     steps:
+      - name: Check out release assets
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Resolve package cache window
         id: rpm-cache-window
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -281,11 +286,6 @@ jobs:
           restore-keys: |
             fedora-44-x86_64-rpm-tools-v2-${{ hashFiles('scripts/ci/fedora-rpm-build-dependencies.sh') }}-
             fedora-44-x86_64-rpm-tools-v2-
-
-      - name: Check out release assets
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
 
       - name: Install RPM build tools
         shell: bash
