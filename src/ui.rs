@@ -13055,6 +13055,10 @@ fn now_playing_page_scroll_policy() -> gtk::PolicyType {
     gtk::PolicyType::Automatic
 }
 
+fn playback_space_shortcut_allowed(focused_is_text_input: bool) -> bool {
+    !focused_is_text_input
+}
+
 pub(crate) struct UiBuildContext<'a> {
     pub(crate) config: &'a AppConfig,
     pub(crate) database_file: &'a Path,
@@ -16547,7 +16551,65 @@ pub(crate) fn build(
     let play_button_for_action = play_button.clone();
     play_action.connect_activate(move |_, _| play_button_for_action.emit_clicked());
     window.add_action(&play_action);
-    application.set_accels_for_action("win.play-pause", &["space"]);
+
+    let search_focus_controller = gtk::GestureClick::new();
+    search_focus_controller.set_button(1);
+    search_focus_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let window_for_search_focus = window.downgrade();
+    let search_widget_for_click_away = search_entry.clone().upcast::<gtk::Widget>();
+    search_focus_controller.connect_pressed(move |_, _, x, y| {
+        let Some(window) = window_for_search_focus.upgrade() else {
+            return;
+        };
+
+        let clicked_inside_search =
+            window
+                .pick(x, y, gtk::PickFlags::DEFAULT)
+                .is_some_and(|widget| {
+                    widget == search_widget_for_click_away
+                        || widget.is_ancestor(&search_widget_for_click_away)
+                });
+        if clicked_inside_search {
+            return;
+        }
+
+        let search_has_focus = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
+            widget == search_widget_for_click_away
+                || widget.is_ancestor(&search_widget_for_click_away)
+        });
+        if search_has_focus {
+            gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        }
+    });
+    window.add_controller(search_focus_controller);
+
+    let playback_key_controller = gtk::EventControllerKey::new();
+    playback_key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let window_for_playback_key = window.downgrade();
+    let search_entry_for_playback_key = search_entry.clone();
+    let play_button_for_playback_key = play_button.clone();
+    playback_key_controller.connect_key_pressed(move |_, key, _, _| {
+        if key != gtk::gdk::Key::space {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        let Some(window) = window_for_playback_key.upgrade() else {
+            return gtk::glib::Propagation::Proceed;
+        };
+        let focused_is_text_input =
+            gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
+                widget.is::<gtk::Editable>()
+                    || widget.is::<gtk::TextView>()
+                    || widget.is_ancestor(&search_entry_for_playback_key)
+            });
+        if !playback_space_shortcut_allowed(focused_is_text_input) {
+            return gtk::glib::Propagation::Proceed;
+        }
+
+        play_button_for_playback_key.emit_clicked();
+        gtk::glib::Propagation::Stop
+    });
+    window.add_controller(playback_key_controller);
 
     let preferences_action = gtk::gio::SimpleAction::new("preferences", None);
     let preferences_content = content_stack.clone();
@@ -22991,5 +23053,10 @@ mod tests {
             item,
             FeedbackDetailItem::Note(note) if note.contains("cannot prove")
         )));
+    }
+    #[test]
+    fn playback_space_shortcut_yields_to_text_inputs() {
+        assert!(super::playback_space_shortcut_allowed(false));
+        assert!(!super::playback_space_shortcut_allowed(true));
     }
 }
