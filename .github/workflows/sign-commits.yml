@@ -23,17 +23,17 @@ jobs:
     steps:
       - name: Check CI push token configuration
         env:
-          CI_PUSH_TOKEN: ${{ secrets.CI_PUSH_TOKEN }}
+          CI_PUSH_TOKEN: ${{ secrets.CI }}
         shell: bash
         run: |
           if [[ -z "${CI_PUSH_TOKEN}" ]]; then
-            echo "::warning::Configure the fine-grained CI_PUSH_TOKEN secret to trigger pull request checks automatically after signing."
+            echo "::warning::Configure the fine-grained CI secret to trigger pull request checks automatically after signing."
           fi
 
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          token: ${{ secrets.CI_PUSH_TOKEN || github.token }}
+          token: ${{ secrets.CI || github.token }}
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: true
