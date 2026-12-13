@@ -36,28 +36,7 @@ runs:
 
     - name: Install system dependencies
       shell: bash
-      run: |
-        sudo chown _apt:root "/tmp/neyva-apt-archives/partial"
-        sudo chmod 0700 "/tmp/neyva-apt-archives/partial"
-        sudo -u _apt test -x "/tmp/neyva-apt-archives/partial"
-        sudo -u _apt test -w "/tmp/neyva-apt-archives/partial"
-        sudo -u _apt touch "/tmp/neyva-apt-archives/partial/.apt-write-test"
-        sudo rm -f "/tmp/neyva-apt-archives/partial/.apt-write-test"
-        sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" update
-        sudo apt-get -o "Dir::Cache::archives=/tmp/neyva-apt-archives" install --no-install-recommends -y \
-          binutils \
-          build-essential \
-          clang \
-          libadwaita-1-dev \
-          libasound2-dev \
-          libclang-dev \
-          libgdk-pixbuf-2.0-dev \
-          libgtk-4-dev \
-          libpango1.0-dev \
-          libpipewire-0.3-dev \
-          libsqlite3-dev \
-          pkg-config
-        sudo chown -R "$(id -u):$(id -g)" "/tmp/neyva-apt-archives"
+      run: bash scripts/ci/ubuntu-build-dependencies.sh install
 
     - name: Verify platform and native dependency versions
       shell: bash
