@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   ci:
-    name: CI
+    name: Verify
     runs-on: ubuntu-26.04
     permissions:
       contents: write
