@@ -267,6 +267,11 @@ jobs:
       image: fedora:44
     timeout-minutes: 60
     steps:
+      - name: Check out release assets
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Resolve package cache window
         id: rpm-cache-window
         run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
@@ -277,17 +282,14 @@ jobs:
           path: |
             /var/cache/libdnf5
             /var/cache/dnf
-          key: fedora-44-x86_64-rpm-tools-${{ steps.rpm-cache-window.outputs.week }}
+          key: fedora-44-x86_64-rpm-tools-v2-${{ hashFiles('scripts/ci/fedora-rpm-build-dependencies.sh') }}-${{ steps.rpm-cache-window.outputs.week }}
           restore-keys: |
-            fedora-44-x86_64-rpm-tools-
+            fedora-44-x86_64-rpm-tools-v2-${{ hashFiles('scripts/ci/fedora-rpm-build-dependencies.sh') }}-
+            fedora-44-x86_64-rpm-tools-v2-
 
       - name: Install RPM build tools
-        run: dnf --setopt=keepcache=True install -y git rpm-build binutils file
-
-      - name: Check out release assets
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+        shell: bash
+        run: bash scripts/ci/fedora-rpm-build-dependencies.sh
 
       - name: Download tested binary
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
