@@ -16552,6 +16552,37 @@ pub(crate) fn build(
     play_action.connect_activate(move |_, _| play_button_for_action.emit_clicked());
     window.add_action(&play_action);
 
+    let search_focus_controller = gtk::GestureClick::new();
+    search_focus_controller.set_button(1);
+    search_focus_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let window_for_search_focus = window.downgrade();
+    let search_widget_for_click_away = search_entry.clone().upcast::<gtk::Widget>();
+    search_focus_controller.connect_pressed(move |_, _, x, y| {
+        let Some(window) = window_for_search_focus.upgrade() else {
+            return;
+        };
+
+        let clicked_inside_search = window.pick(x, y, gtk::PickFlags::DEFAULT).is_some_and(
+            |widget| {
+                widget == search_widget_for_click_away
+                    || widget.is_ancestor(&search_widget_for_click_away)
+            },
+        );
+        if clicked_inside_search {
+            return;
+        }
+
+        let search_has_focus =
+            gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
+                widget == search_widget_for_click_away
+                    || widget.is_ancestor(&search_widget_for_click_away)
+            });
+        if search_has_focus {
+            gtk::prelude::GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        }
+    });
+    window.add_controller(search_focus_controller);
+
     let playback_key_controller = gtk::EventControllerKey::new();
     playback_key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
     let window_for_playback_key = window.downgrade();
