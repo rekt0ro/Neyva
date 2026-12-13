@@ -29,10 +29,11 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: /tmp/neyva-apt-archives
-        key: ubuntu-26.04-x86_64-apt-archives-v3-build-${{ steps.apt-cache-window.outputs.week }}
+        key: ubuntu-26.04-x86_64-apt-archives-v4-build-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-${{ steps.apt-cache-window.outputs.week }}
         restore-keys: |
-          ubuntu-26.04-x86_64-apt-archives-v3-build-
-          ubuntu-26.04-x86_64-apt-archives-v3-warm-
+          ubuntu-26.04-x86_64-apt-archives-v4-build-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-
+          ubuntu-26.04-x86_64-apt-archives-v4-warm-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-
+          ubuntu-26.04-x86_64-apt-archives-v4-warm-
 
     - name: Install system dependencies
       shell: bash

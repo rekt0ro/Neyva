@@ -277,9 +277,10 @@ jobs:
           path: |
             /var/cache/libdnf5
             /var/cache/dnf
-          key: fedora-44-x86_64-rpm-tools-${{ steps.rpm-cache-window.outputs.week }}
+          key: fedora-44-x86_64-rpm-tools-v2-${{ hashFiles('scripts/ci/fedora-rpm-build-dependencies.sh') }}-${{ steps.rpm-cache-window.outputs.week }}
           restore-keys: |
-            fedora-44-x86_64-rpm-tools-
+            fedora-44-x86_64-rpm-tools-v2-${{ hashFiles('scripts/ci/fedora-rpm-build-dependencies.sh') }}-
+            fedora-44-x86_64-rpm-tools-v2-
 
       - name: Check out release assets
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

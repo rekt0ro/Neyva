@@ -1,4 +1,4 @@
-name: Refresh Build Caches
+name: Cache
 
 on:
   push:
@@ -9,9 +9,8 @@ on:
       - rust-toolchain.toml
       - .github/actions/verify/action.yml
       - .github/workflows/ci.yml
-      - .github/workflows/release.yml
-      - .github/workflows/cache.yml
-      - scripts/ci/**
+      - .github/workflows/cache-ubuntu.yml
+      - scripts/ci/ubuntu-build-dependencies.sh
   schedule:
     - cron: '17 7 * * 1'
 
@@ -19,8 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  ubuntu-cache:
-    name: Cache Rust and Ubuntu build dependencies
+  ubuntu:
+    name: Ubuntu
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -58,9 +57,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /tmp/neyva-apt-archives
-          key: ubuntu-26.04-x86_64-apt-archives-v3-warm-${{ steps.apt-cache-window.outputs.week }}
+          key: ubuntu-26.04-x86_64-apt-archives-v4-warm-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-${{ steps.apt-cache-window.outputs.week }}
           restore-keys: |
-            ubuntu-26.04-x86_64-apt-archives-v3-warm-
+            ubuntu-26.04-x86_64-apt-archives-v4-warm-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-
+            ubuntu-26.04-x86_64-apt-archives-v4-warm-
 
       - name: Fetch Rust dependencies without building
         run: |
@@ -70,35 +70,5 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
           cargo +"$RUST_TOOLCHAIN" fetch --locked --target x86_64-unknown-linux-gnu
 
-      - name: Download Ubuntu build dependencies without installing
+      - name: Download Ubuntu build dependencies
         run: bash scripts/ci/ubuntu-build-dependencies.sh download-only
-
-  fedora-cache:
-    name: Cache Fedora RPM build dependencies
-    runs-on: ubuntu-26.04
-    container:
-      image: fedora:44
-    timeout-minutes: 30
-    steps:
-      - name: Check out source metadata
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Resolve package cache window
-        id: rpm-cache-window
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Fedora RPM packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /var/cache/libdnf5
-            /var/cache/dnf
-          key: fedora-44-x86_64-rpm-tools-${{ steps.rpm-cache-window.outputs.week }}
-          restore-keys: |
-            fedora-44-x86_64-rpm-tools-
-
-      - name: Download Fedora RPM build dependencies
-        shell: bash
-        run: bash scripts/ci/fedora-rpm-build-dependencies.sh
