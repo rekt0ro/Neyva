@@ -1,4 +1,4 @@
-name: Sign commits
+name: CI
 
 on:
   push:
@@ -9,18 +9,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: sign-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  sign:
-    name: GPG sign branch tip
-    runs-on: ubuntu-latest
+  ci:
+    name: CI
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
-    outputs:
-      signed_sha: ${{ steps.sign.outputs.signed_sha }}
-    timeout-minutes: 15
+      statuses: write
+    timeout-minutes: 120
     steps:
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -176,32 +175,20 @@ jobs:
 
           echo "GitHub reports Verified for signed commit $signed_sha."
           echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
+      - name: Verify signed source
+        id: validate
+        uses: ./.github/actions/verify
+        with:
+          expected_sha: ${{ steps.sign.outputs.signed_sha }}
 
-  validate-signed-commit:
-    name: Validate signed commit
-    needs: sign
-    permissions:
-      contents: write
-    uses: ./.github/workflows/ci.yml
-    with:
-      expected_sha: ${{ needs.sign.outputs.signed_sha }}
-
-  publish-signed-ci-status:
-    name: Publish signed commit CI status
-    needs:
-      - sign
-      - validate-signed-commit
-    if: always() && needs.sign.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      statuses: write
-    steps:
-      - name: Publish CI result for the exact signed SHA
+      - name: Publish CI status for signed commit
+        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.signed_sha != github.sha
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNED_SHA: ${{ needs.sign.outputs.signed_sha }}
-          CI_RESULT: ${{ needs.validate-signed-commit.result }}
+          SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
+          CI_RESULT: ${{ steps.validate.outcome }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
         run: |
           set -euo pipefail
           case "$CI_RESULT" in
@@ -222,5 +209,5 @@ jobs:
             -f state="$state" \
             -f target_url="$RUN_URL" \
             -f description="$description" \
-            -f context="CI / Signed commit" >/dev/null
+            -f context="CI" >/dev/null
           test "$CI_RESULT" = success
