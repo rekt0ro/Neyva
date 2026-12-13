@@ -23027,5 +23027,4 @@ mod tests {
         assert!(super::playback_space_shortcut_allowed(false));
         assert!(!super::playback_space_shortcut_allowed(true));
     }
-
 }
