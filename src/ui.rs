@@ -16565,7 +16565,7 @@ pub(crate) fn build(
         let Some(window) = window_for_playback_key.upgrade() else {
             return gtk::glib::Propagation::Proceed;
         };
-        let focused_is_text_input = window.focus().is_some_and(|widget| {
+        let focused_is_text_input = gtk::prelude::GtkWindowExt::focus(&window).is_some_and(|widget| {
             widget.is::<gtk::Editable>()
                 || widget.is::<gtk::TextView>()
                 || widget.is_ancestor(&search_entry_for_playback_key)
