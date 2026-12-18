@@ -6,6 +6,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Verify
@@ -17,6 +21,29 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+
+      - name: Verify PR head signature
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
+        run: |
+          set -euo pipefail
+          verified=false
+          for attempt in {1..15}; do
+            if response="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${EXPECTED_SHA}" 2>/dev/null)"; then
+              verified="$(jq -r --arg email "$EXPECTED_SIGNER_EMAIL" '.commit.verification.verified == true and .commit.committer.email == $email' <<< "$response")"
+              if [[ "$verified" == "true" ]]; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+          if [[ "$verified" != "true" ]]; then
+            echo "::error::PR head ${EXPECTED_SHA} is not verified with the configured signing identity. The Sign workflow must publish the signed commit before CI can run."
+            exit 1
+          fi
 
       - name: Verify source
         uses: ./.github/actions/verify

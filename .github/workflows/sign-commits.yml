@@ -7,18 +7,20 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  ci:
-    name: Verify
+  sign:
+    name: Sign commit
     runs-on: ubuntu-26.04
     permissions:
       contents: write
       statuses: write
+      pull-requests: read
     timeout-minutes: 120
     steps:
       - name: Check CI push token configuration
@@ -123,6 +125,8 @@ jobs:
           git config --local gpg.format openpgp
           git config --local commit.gpgsign true
 
+          did_sign=false
+
           if [[ "$branch_ref" == "refs/heads/main" ]]; then
             signed_sha="$EXPECTED_SHA"
             echo "Protected main: preserving pushed commit $EXPECTED_SHA without amending or force-pushing."
@@ -163,6 +167,7 @@ jobs:
               fi
 
               git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
+              did_sign=true
             fi
           fi
           github_verified=false
@@ -184,15 +189,37 @@ jobs:
           fi
 
           echo "GitHub reports Verified for signed commit $signed_sha."
+
+          has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
+          needs_validation=false
+          if [[ "$has_open_pr" != "true" ]]; then
+            if [[ "$branch_ref" == "refs/heads/main" || "$did_sign" == "true" ]]; then
+              needs_validation=true
+            else
+              current_tree="$(git rev-parse "${signed_sha}^{tree}")"
+              if parent="$(git rev-parse "${signed_sha}^1" 2>/dev/null)"; then
+                parent_tree="$(git rev-parse "${parent}^{tree}")"
+                if [[ "$current_tree" != "$parent_tree" ]]; then
+                  needs_validation=true
+                fi
+              else
+                needs_validation=true
+              fi
+            fi
+          fi
+
           echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
+          echo "needs_validation=$needs_validation" >> "$GITHUB_OUTPUT"
+          echo "Open PR: $has_open_pr; source validation required: $needs_validation."
       - name: Verify signed source
+        if: steps.sign.outputs.needs_validation == 'true'
         id: validate
         uses: ./.github/actions/verify
         with:
           expected_sha: ${{ steps.sign.outputs.signed_sha }}
 
       - name: Publish CI status for signed commit
-        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.signed_sha != github.sha
+        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.signed_sha != github.sha && steps.sign.outputs.needs_validation == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
