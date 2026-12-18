@@ -214,7 +214,7 @@ jobs:
       - name: Verify signed source
         if: steps.sign.outputs.needs_validation == 'true'
         id: validate
-        uses: $/.github/actions/verify
+        uses: ./
         with:
           expected_sha: ${{ steps.sign.outputs.signed_sha }}
 
