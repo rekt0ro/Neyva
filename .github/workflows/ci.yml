@@ -46,6 +46,6 @@ jobs:
           fi
 
       - name: Verify source
-        uses: ./.github/actions/verify
+        uses: $/.github/actions/verify
         with:
           expected_sha: ${{ github.event.pull_request.head.sha }}

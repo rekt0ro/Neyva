@@ -35,7 +35,7 @@ jobs:
           test "$PACKAGE_VERSION" = "${GITHUB_REF_NAME#v}"
 
       - name: Verify source
-        uses: ./.github/actions/verify
+        uses: $/.github/actions/verify
         with:
           expected_sha: ${{ github.sha }}
 
