@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="License" src="https://img.shields.io/badge/License-GPL--3.0-blue">
   <img alt="Version" src="https://img.shields.io/badge/Version-1.0.5-green">
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-latest-orange">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-orange">
   <img alt="GTK4" src="https://img.shields.io/badge/GTK4-Libadwaita-4a86cf">
   <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux%20x86_64-lightgrey">
 </p>
@@ -55,7 +55,7 @@ Download a package from the [latest release](https://github.com/rekt0ro/Neyva/re
 
 **Build requirements:**
 
-- **Toolchain:** Rust toolchain pinned in `rust-toolchain.toml`, a C/C++ toolchain, `make`, `pkg-config`, Clang, and `libclang`.
+- **Toolchain:** Rust, C/C++, `make`, `pkg-config`, Clang, and `libclang`.
 - **GUI:** GTK 4.22+, libadwaita 1.9+, Pango 1.56+, and GdkPixbuf development files.
 - **Database:** SQLite with FTS5 support.
 - **Audio:** PipeWire 0.3.50+ with SPA development files.
