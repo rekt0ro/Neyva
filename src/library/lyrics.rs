@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
@@ -359,8 +359,8 @@ fn parse_ttml_time(value: &str) -> Option<Duration> {
     Duration::try_from_secs_f64(seconds).ok()
 }
 
-fn ttml_local_name(name: &[u8]) -> &[u8] {
-    name.rsplit(|byte| *byte == b':').next().unwrap_or(name)
+fn ttml_local_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 #[derive(Default)]
@@ -395,9 +395,8 @@ impl TtmlLineBuilder {
 
 fn ttml_is_auxiliary_span(element: &BytesStart<'_>) -> bool {
     element.attributes().flatten().any(|attribute| {
-        ttml_local_name(attribute.key.as_ref()) == b"role"
-            && std::str::from_utf8(attribute.value.as_ref())
-                .is_ok_and(|role| matches!(role, "x-translation" | "x-roman"))
+        ttml_local_name(attribute.key.as_ref()) == "role"
+            && matches!(attribute.value.as_ref(), "x-translation" | "x-roman")
     })
 }
 
@@ -406,12 +405,10 @@ fn ttml_timing_from_attributes(element: &BytesStart<'_>) -> (Option<Duration>, O
     let mut end = None;
     for attribute in element.attributes().flatten() {
         let key = ttml_local_name(attribute.key.as_ref());
-        let Ok(value) = std::str::from_utf8(attribute.value.as_ref()) else {
-            continue;
-        };
+        let value = attribute.value.as_ref();
         match key {
-            b"begin" => start = parse_ttml_time(value),
-            b"end" => end = parse_ttml_time(value),
+            "begin" => start = parse_ttml_time(value),
+            "end" => end = parse_ttml_time(value),
             _ => {}
         }
     }
@@ -439,12 +436,18 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
     }
     let mut reader = Reader::from_str(contents);
     reader.config_mut().trim_text(false);
+    let mut xml_version = XmlVersion::default();
     let mut current: Option<TtmlLineBuilder> = None;
     let mut ignored_depth = 0usize;
     let mut lines = Vec::new();
 
     loop {
         match reader.read_event() {
+            Ok(Event::Decl(declaration)) => {
+                if let Ok(version) = declaration.xml_version() {
+                    xml_version = version;
+                }
+            }
             Ok(Event::Start(element)) => {
                 if ignored_depth > 0 {
                     ignored_depth += 1;
@@ -452,7 +455,7 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
                 }
                 let element_name = element.name();
                 let name = ttml_local_name(element_name.as_ref());
-                if name == b"p" {
+                if name == "p" {
                     if current.is_some() {
                         return None;
                     }
@@ -462,7 +465,7 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
                         end,
                         ..TtmlLineBuilder::default()
                     });
-                } else if name == b"span" {
+                } else if name == "span" {
                     if ttml_is_auxiliary_span(&element) {
                         ignored_depth = 1;
                     } else if let Some(line) = current.as_mut() {
@@ -474,7 +477,7 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
             Ok(Event::Empty(element)) if ignored_depth == 0 => {
                 let element_name = element.name();
                 let name = ttml_local_name(element_name.as_ref());
-                if name == b"p" {
+                if name == "p" {
                     let (start, end) = ttml_timing_from_attributes(&element);
                     if let Some(line) = (TtmlLineBuilder {
                         start,
@@ -485,7 +488,7 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
                     {
                         lines.push(line);
                     }
-                } else if name == b"span"
+                } else if name == "span"
                     && !ttml_is_auxiliary_span(&element)
                     && let Some(line) = current.as_mut()
                 {
@@ -495,24 +498,24 @@ pub(crate) fn parse_ttml(contents: &str) -> Option<Vec<TimedLyricsLine>> {
             }
             Ok(Event::Text(event)) if ignored_depth == 0 => {
                 if let Some(line) = current.as_mut() {
-                    line.text.push_str(&event.xml_content().ok()?);
+                    line.text.push_str(&event.xml_content(xml_version));
                 }
             }
             Ok(Event::CData(event)) if ignored_depth == 0 => {
                 if let Some(line) = current.as_mut() {
-                    line.text.push_str(&event.xml_content().ok()?);
+                    line.text.push_str(&event.xml_content(xml_version));
                 }
             }
             Ok(Event::GeneralRef(event)) if ignored_depth == 0 => {
                 if let Some(line) = current.as_mut() {
-                    let reference = std::str::from_utf8(event.as_ref()).ok()?;
+                    let reference = event.as_ref();
                     line.text.push(decode_ttml_reference(reference)?);
                 }
             }
             Ok(Event::End(_)) if ignored_depth > 0 => {
                 ignored_depth -= 1;
             }
-            Ok(Event::End(element)) if ttml_local_name(element.name().as_ref()) == b"p" => {
+            Ok(Event::End(element)) if ttml_local_name(element.name().as_ref()) == "p" => {
                 if let Some(builder) = current.take() {
                     let start = builder.start.or(builder.span_start);
                     let end = builder.end.or(builder.span_end);
