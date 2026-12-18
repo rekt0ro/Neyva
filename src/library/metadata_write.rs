@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use lofty::TextEncoding;
-use lofty::config::WriteOptions;
+use lofty::config::{ParsingMode, WriteOptions};
 use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{
     BinaryFrame, Frame, FrameId, Id3v2Tag, SyncTextContentType, SynchronizedTextFrame,
@@ -86,8 +86,11 @@ pub(crate) fn read_embedded_lyrics(path: &Path) -> Option<String> {
                 continue;
             }
 
-            let Ok(synchronized) = SynchronizedTextFrame::parse(&binary.data, binary.flags())
-            else {
+            let Ok(synchronized) = SynchronizedTextFrame::parse(
+                &binary.data,
+                ParsingMode::BestAttempt,
+                binary.flags(),
+            ) else {
                 continue;
             };
             if synchronized.content_type != SyncTextContentType::Lyrics
@@ -159,8 +162,11 @@ fn tag_has_synchronized_lyrics(tagged_file: &TaggedFile) -> bool {
             if frame.id_str() != "SYLT" {
                 return false;
             }
-            let Ok(synchronized) = SynchronizedTextFrame::parse(&binary.data, binary.flags())
-            else {
+            let Ok(synchronized) = SynchronizedTextFrame::parse(
+                &binary.data,
+                ParsingMode::BestAttempt,
+                binary.flags(),
+            ) else {
                 return false;
             };
             synchronized.content_type == SyncTextContentType::Lyrics
