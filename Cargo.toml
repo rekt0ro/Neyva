@@ -6,7 +6,6 @@ exclude = ["vendor/alsa"]
 name = "neyva"
 version = "1.0.5"
 edition = "2024"
-rust-version = "1.92"
 description = "A native Linux music player built with Rust, GTK4, and libadwaita"
 license = "GPL-3.0-only"
 repository = "https://github.com/rekt0ro/Neyva"
