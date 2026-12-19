@@ -438,8 +438,6 @@ fn run_with_logging(paths: AppPaths) -> Result<()> {
         paths.playback_queue_file.clone(),
         tray_startup_result_callback,
     );
-    let shutdown_audio_engine = Rc::clone(&audio_engine);
-    application.connect_shutdown(move |_| shutdown_audio_engine.shutdown_and_wait());
     crate::shortcuts::install(&application, config.global_shortcuts.enabled);
 
     let exit_code = application.run();

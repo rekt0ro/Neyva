@@ -56,6 +56,7 @@ pub fn install(
     let shutdown_queue_state_worker = Rc::clone(&queue_state_worker);
     let shutdown_playback_queue_path = playback_queue_path.clone();
     application.connect_shutdown(move |_| {
+        shutdown_engine.shutdown_and_wait();
         let snapshot = shutdown_engine.snapshot().ok();
         let state = snapshot.as_ref().map(playback_queue_state);
         if let Some(sender) = shutdown_queue_state_sender.as_ref()

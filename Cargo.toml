@@ -10,20 +10,6 @@ description = "A native Linux music player built with Rust, GTK4, and libadwaita
 license = "GPL-3.0-only"
 repository = "https://github.com/rekt0ro/Neyva"
 
-[[example]]
-name = "pipewire-smoke"
-path = "examples/pipewire-smoke.rs"
-required-features = ["pipewire-output"]
-
-[[example]]
-name = "alsa-smoke"
-path = "examples/alsa-smoke.rs"
-required-features = ["alsa-direct"]
-
-[[example]]
-name = "source-quality-smoke"
-path = "examples/source-quality-smoke.rs"
-
 [features]
 default = ["pipewire-output"]
 pipewire-output = ["dep:pipewire", "dep:rtrb", "dep:libspa-sys"]
