@@ -10,8 +10,8 @@ on:
 permissions:
   actions: write
   contents: write
+  checks: read
   pull-requests: read
-  statuses: read
 
 concurrency:
   group: publish-release-pr-${{ github.event.pull_request.number }}
@@ -39,6 +39,7 @@ jobs:
           MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
         shell: bash
         run: |
@@ -75,10 +76,12 @@ jobs:
             echo "::error::Release source is not GitHub-Verified with the configured signing identity."
             exit 1
           fi
-          status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/status")"
-          ci_state="$(jq -r '[.statuses[] | select(.context == "CI")][0].state // ""' <<< "$status")"
-          if [[ "$ci_state" != "success" ]]; then
-            echo "::error::Release source does not have a successful CI status."
+          checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
+          ci_check="$(jq -c --arg sha "$RELEASE_SHA" --arg pr "$PR_NUMBER" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
+          ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
+          ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
+          if [[ "$ci_status" != "completed" || "$ci_conclusion" != "success" ]]; then
+            echo "::error::Release PR #${PR_NUMBER} does not have a successful Verify check for ${RELEASE_SHA}."
             exit 1
           fi
           release_tree="$(git rev-parse "${RELEASE_SHA}^{tree}")"
