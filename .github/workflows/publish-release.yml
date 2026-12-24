@@ -1,4 +1,5 @@
-name: Publish Release Tag
+name: Release
+run-name: Release
 
 on:
   pull_request:
@@ -6,44 +7,61 @@ on:
       - closed
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      release_branch:
+        description: Release branch name (release/vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      release_sha:
+        description: Exact GitHub-verified release commit SHA
+        required: true
+        type: string
+      merge_sha:
+        description: Exact merge commit SHA already present in main
+        required: true
+        type: string
 
 permissions:
   actions: write
   contents: write
   checks: read
-  pull-requests: read
 
 concurrency:
-  group: publish-release-pr-${{ github.event.pull_request.number }}
+  group: publish-release-${{ github.event.pull_request.number || inputs.release_sha }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/v')
-    name: Create tag and start release build
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/v'))
+    name: Publish
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out validated release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.release_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify merged release candidate
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
-          RELEASE_SHA: ${{ github.event.pull_request.head.sha }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref || inputs.release_branch }}
+          RELEASE_SHA: ${{ github.event.pull_request.head.sha || inputs.release_sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || inputs.merge_sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref || 'main' }}
           EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Manual release publishing must be dispatched from main."
+            exit 1
+          fi
           if [[ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$BASE_BRANCH" != "main" ]]; then
             echo "::error::Release PR must come from a branch in this repository and target main."
             exit 1
@@ -53,8 +71,13 @@ jobs:
             echo "::error::Release branch must use release/vMAJOR.MINOR.PATCH."
             exit 1
           fi
-          if [[ -z "$MERGE_SHA" || "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
-            echo "::error::Could not resolve the merged release source."
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
+            echo "::error::Could not resolve the exact signed release source and merge commit."
+            exit 1
+          fi
+          if ! git show-ref --verify --quiet refs/remotes/origin/main ||
+             ! git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main; then
+            echo "::error::The supplied merge commit is not present in main."
             exit 1
           fi
           python3 - "$version" <<'PY'
@@ -77,11 +100,11 @@ jobs:
             exit 1
           fi
           checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
-          ci_check="$(jq -c --arg sha "$RELEASE_SHA" --arg pr "$PR_NUMBER" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
+          ci_check="$(jq -c --arg sha "$RELEASE_SHA" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha)] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
           ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
           ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
           if [[ "$ci_status" != "completed" || "$ci_conclusion" != "success" ]]; then
-            echo "::error::Release PR #${PR_NUMBER} does not have a successful Verify check for ${RELEASE_SHA}."
+            echo "::error::Release source ${RELEASE_SHA} does not have a successful Verify check."
             exit 1
           fi
           release_tree="$(git rev-parse "${RELEASE_SHA}^{tree}")"
