@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - "**"
-    paths:
-      - "**"
   workflow_dispatch:
 
 permissions:
@@ -14,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || !github.event.forced || github.event.head_commit.committer.email != 'vultazhh@gmail.com' }}
 
 jobs:
   sign:
@@ -50,6 +48,8 @@ jobs:
           GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
           GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
           EXPECTED_SHA: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+          PUSH_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -198,8 +198,19 @@ jobs:
           echo "GitHub reports Verified for signed commit $signed_sha."
 
           has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
+          signature_only_push=false
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$PUSH_FORCED" == "true" && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]]; then
+            before_tree="$(git rev-parse "${PUSH_BEFORE}^{tree}" 2>/dev/null || true)"
+            signed_tree="$(git rev-parse "${signed_sha}^{tree}")"
+            if [[ -n "$before_tree" && "$before_tree" == "$signed_tree" ]]; then
+              signature_only_push=true
+            fi
+          fi
+
           needs_validation=false
-          if [[ "$has_open_pr" != "true" ]]; then
+          if [[ "$signature_only_push" == "true" ]]; then
+            echo "Signature-only force push; the original run validates the unchanged source tree."
+          elif [[ "$has_open_pr" != "true" ]]; then
             if [[ "$branch_ref" == "refs/heads/main" || "$did_sign" == "true" ]]; then
               needs_validation=true
             else
