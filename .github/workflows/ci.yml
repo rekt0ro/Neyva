@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  statuses: write
 
 concurrency:
   group: ci-pr-${{ github.event.pull_request.number }}
@@ -73,6 +74,38 @@ jobs:
           persist-credentials: false
 
       - name: Verify source
+        id: verify
         uses: ./
         with:
           expected_sha: ${{ steps.head.outputs.sha }}
+
+      - name: Publish CI status for verified PR head
+        if: always() && steps.head.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATED_SHA: ${{ steps.head.outputs.sha }}
+          CI_RESULT: ${{ steps.verify.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CI_RESULT" in
+            success)
+              state=success
+              description="CI passed for verified PR head"
+              ;;
+            failure)
+              state=failure
+              description="CI failed for verified PR head"
+              ;;
+            *)
+              state=error
+              description="CI did not complete for verified PR head"
+              ;;
+          esac
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${VALIDATED_SHA}" \
+            -f state="$state" \
+            -f target_url="$RUN_URL" \
+            -f description="$description" \
+            -f context="CI" >/dev/null
+          test "$CI_RESULT" = success

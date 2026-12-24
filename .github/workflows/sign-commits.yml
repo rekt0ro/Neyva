@@ -198,20 +198,66 @@ jobs:
           echo "GitHub reports Verified for signed commit $signed_sha."
 
           has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
+          signed_tree="$(jq -r '.commit.tree.sha // ""' "$api_response")"
           signature_only_push=false
           if [[ "$GITHUB_EVENT_NAME" == "push" && "$PUSH_FORCED" == "true" && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]]; then
             before_tree="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${PUSH_BEFORE}" --jq '.commit.tree.sha' 2>/dev/null || true)"
-            signed_tree="$(jq -r '.commit.tree.sha // ""' "$api_response")"
             if [[ -n "$before_tree" && "$before_tree" == "$signed_tree" ]]; then
               signature_only_push=true
+            fi
+          fi
+
+          main_pr_ci_reused=false
+          main_pr_ci_target_url=""
+          if [[ "$branch_ref" == "refs/heads/main" ]]; then
+            associated_prs="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}/pulls" 2>/dev/null || true)"
+            merged_pr="$(jq -c --arg repository "$GITHUB_REPOSITORY" --arg commit "$signed_sha" '[.[] | select(.merged_at != null and .merge_commit_sha == $commit and .base.ref == "main" and .head.repo.full_name == $repository)] | sort_by(.merged_at) | last // empty' <<< "$associated_prs" 2>/dev/null || true)"
+            if [[ -n "$merged_pr" ]]; then
+              pr_number="$(jq -r '.number // ""' <<< "$merged_pr")"
+              pr_head_sha="$(jq -r '.head.sha // ""' <<< "$merged_pr")"
+              pr_has_workflow_changes=true
+              if pr_changed_files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/files" --jq '.[].filename' 2>/dev/null)"; then
+                if ! grep -Eq '^\.github/workflows/' <<< "$pr_changed_files"; then
+                  pr_has_workflow_changes=false
+                fi
+              fi
+
+              if [[ "$pr_has_workflow_changes" != "true" && "$pr_head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+                pr_head_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}" 2>/dev/null || true)"
+                pr_head_verified="$(jq -r '.commit.verification.verified == true and .commit.committer.email == "vultazhh@gmail.com"' <<< "$pr_head_commit" 2>/dev/null || true)"
+                pr_head_tree="$(jq -r '.commit.tree.sha // ""' <<< "$pr_head_commit" 2>/dev/null || true)"
+                pr_head_status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}/status" 2>/dev/null || true)"
+                pr_ci_status="$(jq -c '[.statuses[]? | select(.context == "CI")] | sort_by(.updated_at // .created_at) | last // empty' <<< "$pr_head_status" 2>/dev/null || true)"
+                pr_ci_state="$(jq -r '.state // ""' <<< "$pr_ci_status" 2>/dev/null || true)"
+                pr_ci_target_url="$(jq -r '.target_url // ""' <<< "$pr_ci_status" 2>/dev/null || true)"
+
+                if [[ "$pr_head_verified" == "true" &&
+                      "$pr_head_tree" == "$signed_tree" &&
+                      "$pr_ci_state" == "success" &&
+                      "$pr_ci_target_url" == "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
+                  main_pr_ci_reused=true
+                  main_pr_ci_target_url="$pr_ci_target_url"
+                  echo "Merged PR #$pr_number already passed CI for the identical verified source tree; reusing its result."
+                else
+                  echo "Merged PR #$pr_number is not eligible for CI reuse; validating main."
+                fi
+              else
+                echo "Merged PR #$pr_number changed workflow definitions or has no valid head SHA; validating main."
+              fi
+            else
+              echo "No merged PR is associated with this main commit; validating main."
             fi
           fi
 
           needs_validation=false
           if [[ "$signature_only_push" == "true" ]]; then
             echo "Signature-only force push; the original run validates the unchanged source tree."
+          elif [[ "$branch_ref" == "refs/heads/main" && "$main_pr_ci_reused" == "true" ]]; then
+            echo "The merged PR already validated the identical source tree; skipping duplicate main validation."
+          elif [[ "$branch_ref" == "refs/heads/main" ]]; then
+            needs_validation=true
           elif [[ "$has_open_pr" != "true" ]]; then
-            if [[ "$branch_ref" == "refs/heads/main" || "$did_sign" == "true" ]]; then
+            if [[ "$did_sign" == "true" ]]; then
               needs_validation=true
             else
               current_tree="$(git rev-parse "${signed_sha}^{tree}")"
@@ -228,7 +274,9 @@ jobs:
 
           echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
           echo "needs_validation=$needs_validation" >> "$GITHUB_OUTPUT"
-          echo "Open PR: $has_open_pr; source validation required: $needs_validation."
+          echo "reused_pr_ci=$main_pr_ci_reused" >> "$GITHUB_OUTPUT"
+          echo "reused_pr_ci_target_url=$main_pr_ci_target_url" >> "$GITHUB_OUTPUT"
+          echo "Open PR: $has_open_pr; source validation required: $needs_validation; merged PR CI reused: $main_pr_ci_reused."
       - name: Verify signed source
         if: steps.sign.outputs.needs_validation == 'true'
         id: validate
@@ -236,8 +284,8 @@ jobs:
         with:
           expected_sha: ${{ steps.sign.outputs.signed_sha }}
 
-      - name: Publish CI status for signed commit
-        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.signed_sha != github.sha && steps.sign.outputs.needs_validation == 'true'
+      - name: Publish CI status for validated commit
+        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.needs_validation == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
@@ -266,3 +314,18 @@ jobs:
             -f description="$description" \
             -f context="CI" >/dev/null
           test "$CI_RESULT" = success
+
+      - name: Publish reused CI status for merged commit
+        if: steps.sign.outcome == 'success' && steps.sign.outputs.reused_pr_ci == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
+          CI_TARGET_URL: ${{ steps.sign.outputs.reused_pr_ci_target_url }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${SIGNED_SHA}" \
+            -f state=success \
+            -f target_url="$CI_TARGET_URL" \
+            -f description="CI passed for identical merged PR tree" \
+            -f context="CI" >/dev/null
