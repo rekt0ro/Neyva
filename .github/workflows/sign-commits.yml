@@ -200,8 +200,8 @@ jobs:
           has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
           signature_only_push=false
           if [[ "$GITHUB_EVENT_NAME" == "push" && "$PUSH_FORCED" == "true" && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]]; then
-            before_tree="$(git rev-parse "${PUSH_BEFORE}^{tree}" 2>/dev/null || true)"
-            signed_tree="$(git rev-parse "${signed_sha}^{tree}")"
+            before_tree="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${PUSH_BEFORE}" --jq '.commit.tree.sha' 2>/dev/null || true)"
+            signed_tree="$(jq -r '.commit.tree.sha // ""' "$api_response")"
             if [[ -n "$before_tree" && "$before_tree" == "$signed_tree" ]]; then
               signature_only_push=true
             fi
