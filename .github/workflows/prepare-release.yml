@@ -11,8 +11,8 @@ on:
 permissions:
   actions: write
   contents: write
+  checks: read
   pull-requests: write
-  statuses: read
 
 concurrency:
   group: prepare-release-${{ inputs.version }}
@@ -22,7 +22,7 @@ jobs:
   prepare:
     name: Prepare release
     runs-on: ubuntu-26.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - name: Check out main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -177,7 +177,7 @@ jobs:
           fi
           gh run watch "$sign_run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
 
-      - name: Verify signed commit and CI status
+      - name: Verify signed commit
         id: signed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -193,15 +193,10 @@ jobs:
             echo "::error::The release commit is not GitHub-Verified with the configured signing identity."
             exit 1
           fi
-          status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}/status")"
-          ci_state="$(jq -r '[.statuses[] | select(.context == "CI")][0].state // ""' <<< "$status")"
-          if [[ "$ci_state" != "success" ]]; then
-            echo "::error::The release commit does not have a successful CI status."
-            exit 1
-          fi
           echo "sha=${signed_sha}" >> "$GITHUB_OUTPUT"
 
       - name: Open release pull request
+        id: pull-request
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
@@ -210,12 +205,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pr_url="$(gh pr create \
-            --repo "$GITHUB_REPOSITORY" \
-            --base main \
-            --head "$RELEASE_BRANCH" \
-            --title "Prepare release v${RELEASE_VERSION}" \
-            --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow at ${SIGNED_SHA}. Merge this PR to create the release tag and start the build pipeline.")"
+          existing_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${RELEASE_BRANCH}" --jq '[.[] | select(.base.ref == "main")] | first // empty')"
+          if [[ -n "$existing_pr" ]]; then
+            pr_number="$(jq -r '.number' <<< "$existing_pr")"
+            pr_url="$(jq -r '.html_url' <<< "$existing_pr")"
+            pr_json="$existing_pr"
+          else
+            pr_url="$(gh pr create \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head "$RELEASE_BRANCH" \
+              --title "Prepare release v${RELEASE_VERSION}" \
+              --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow. Merge this PR to create the release tag and start the build pipeline.")"
+            pr_number="${pr_url##*/}"
+            pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}")"
+          fi
+          pr_head_sha="$(jq -r '.head.sha // ""' <<< "$pr_json")"
+          pr_base="$(jq -r '.base.ref // ""' <<< "$pr_json")"
+          if [[ "$pr_head_sha" != "$SIGNED_SHA" || "$pr_base" != "main" ]]; then
+            echo "::error::The release PR does not target main at the verified release commit."
+            exit 1
+          fi
+          echo "number=${pr_number}" >> "$GITHUB_OUTPUT"
+          echo "url=${pr_url}" >> "$GITHUB_OUTPUT"
           {
             echo "## Release candidate prepared"
             echo
@@ -223,3 +235,33 @@ jobs:
             echo "- Signed commit: \`${SIGNED_SHA}\`"
             echo "- Pull request: ${pr_url}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wait for release pull request CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.signed.outputs.sha }}
+          PR_NUMBER: ${{ steps.pull-request.outputs.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in {1..180}; do
+            checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
+            ci_check="$(jq -c --arg sha "$RELEASE_SHA" --arg pr "$PR_NUMBER" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
+            if [[ -n "$ci_check" ]]; then
+              ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
+              ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
+              if [[ "$ci_status" == "completed" ]]; then
+                if [[ "$ci_conclusion" != "success" ]]; then
+                  echo "::error::Release PR #${PR_NUMBER} CI completed with conclusion: ${ci_conclusion}."
+                  exit 1
+                fi
+                echo "Release PR #${PR_NUMBER} passed Verify for ${RELEASE_SHA}."
+                exit 0
+              fi
+            fi
+            if [[ "$attempt" -eq 180 ]]; then
+              echo "::error::Timed out waiting for Verify on release PR #${PR_NUMBER}."
+              exit 1
+            fi
+            sleep 30
+          done
