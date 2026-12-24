@@ -5506,10 +5506,7 @@ mod tests {
 
     use super::{
         DATABASE_SCHEMA_VERSION, Database, LIBRARY_SCAN_BATCH_SIZE, LibraryTrack, ScannedTrack,
-        TRACK_SELECT, cleanup_orphan_collections, clear_staged_library_delta_removed_tracks,
-        delete_staged_library_tracks, merge_compilation_albums, normalize_album_title,
-        normalize_artist_name, path_to_database_key, prepare_staged_library_track_deletion,
-        refresh_track_search_index_entries_with_credits, stage_library_delta_removed_tracks,
+        TRACK_SELECT, normalize_album_title, normalize_artist_name, path_to_database_key,
     };
 
     #[test]
