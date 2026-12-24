@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
-      statuses: write
+      checks: read
       pull-requests: read
     timeout-minutes: 120
     steps:
@@ -208,7 +208,6 @@ jobs:
           fi
 
           main_pr_ci_reused=false
-          main_pr_ci_target_url=""
           if [[ "$branch_ref" == "refs/heads/main" ]]; then
             associated_prs="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}/pulls" 2>/dev/null || true)"
             merged_pr="$(jq -c --arg repository "$GITHUB_REPOSITORY" --arg commit "$signed_sha" '[.[] | select(.merged_at != null and .merge_commit_sha == $commit and .base.ref == "main" and .head.repo.full_name == $repository)] | sort_by(.merged_at) | last // empty' <<< "$associated_prs" 2>/dev/null || true)"
@@ -226,18 +225,19 @@ jobs:
                 pr_head_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}" 2>/dev/null || true)"
                 pr_head_verified="$(jq -r '.commit.verification.verified == true and .commit.committer.email == "vultazhh@gmail.com"' <<< "$pr_head_commit" 2>/dev/null || true)"
                 pr_head_tree="$(jq -r '.commit.tree.sha // ""' <<< "$pr_head_commit" 2>/dev/null || true)"
-                pr_head_status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}/status" 2>/dev/null || true)"
-                pr_ci_status="$(jq -c '[.statuses[]? | select(.context == "CI")] | sort_by(.updated_at // .created_at) | last // empty' <<< "$pr_head_status" 2>/dev/null || true)"
-                pr_ci_state="$(jq -r '.state // ""' <<< "$pr_ci_status" 2>/dev/null || true)"
-                pr_ci_target_url="$(jq -r '.target_url // ""' <<< "$pr_ci_status" 2>/dev/null || true)"
+                pr_head_checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}/check-runs?per_page=100" 2>/dev/null || true)"
+                pr_ci_check="$(jq -c --arg sha "$pr_head_sha" --arg pr "$pr_number" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$pr_head_checks" 2>/dev/null || true)"
+                pr_ci_status="$(jq -r '.status // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
+                pr_ci_conclusion="$(jq -r '.conclusion // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
+                pr_ci_target_url="$(jq -r '.details_url // .html_url // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
 
                 if [[ "$pr_head_verified" == "true" &&
                       "$pr_head_tree" == "$signed_tree" &&
-                      "$pr_ci_state" == "success" &&
+                      "$pr_ci_status" == "completed" &&
+                      "$pr_ci_conclusion" == "success" &&
                       "$pr_ci_target_url" == "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
                   main_pr_ci_reused=true
-                  main_pr_ci_target_url="$pr_ci_target_url"
-                  echo "Merged PR #$pr_number already passed CI for the identical verified source tree; reusing its result."
+                  echo "Merged PR #$pr_number already passed its Verify check for the identical verified source tree; reusing its result."
                 else
                   echo "Merged PR #$pr_number is not eligible for CI reuse; validating main."
                 fi
@@ -275,7 +275,6 @@ jobs:
           echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
           echo "needs_validation=$needs_validation" >> "$GITHUB_OUTPUT"
           echo "reused_pr_ci=$main_pr_ci_reused" >> "$GITHUB_OUTPUT"
-          echo "reused_pr_ci_target_url=$main_pr_ci_target_url" >> "$GITHUB_OUTPUT"
           echo "Open PR: $has_open_pr; source validation required: $needs_validation; merged PR CI reused: $main_pr_ci_reused."
       - name: Verify signed source
         if: steps.sign.outputs.needs_validation == 'true'
@@ -284,48 +283,3 @@ jobs:
         with:
           expected_sha: ${{ steps.sign.outputs.signed_sha }}
 
-      - name: Publish CI status for validated commit
-        if: always() && steps.sign.outcome == 'success' && steps.sign.outputs.needs_validation == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
-          CI_RESULT: ${{ steps.validate.outcome }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          case "$CI_RESULT" in
-            success)
-              state=success
-              description="CI passed for signed commit"
-              ;;
-            failure)
-              state=failure
-              description="CI failed for signed commit"
-              ;;
-            *)
-              state=error
-              description="CI did not complete for signed commit"
-              ;;
-          esac
-          gh api "repos/${GITHUB_REPOSITORY}/statuses/${SIGNED_SHA}" \
-            -f state="$state" \
-            -f target_url="$RUN_URL" \
-            -f description="$description" \
-            -f context="CI" >/dev/null
-          test "$CI_RESULT" = success
-
-      - name: Publish reused CI status for merged commit
-        if: steps.sign.outcome == 'success' && steps.sign.outputs.reused_pr_ci == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNED_SHA: ${{ steps.sign.outputs.signed_sha }}
-          CI_TARGET_URL: ${{ steps.sign.outputs.reused_pr_ci_target_url }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/statuses/${SIGNED_SHA}" \
-            -f state=success \
-            -f target_url="$CI_TARGET_URL" \
-            -f description="CI passed for identical merged PR tree" \
-            -f context="CI" >/dev/null
