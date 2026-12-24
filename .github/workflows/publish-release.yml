@@ -75,8 +75,8 @@ jobs:
             echo "::error::Could not resolve the exact signed release source and merge commit."
             exit 1
           fi
-          git fetch --no-tags origin main
-          if ! git merge-base --is-ancestor "$MERGE_SHA" FETCH_HEAD; then
+          if ! git show-ref --verify --quiet refs/remotes/origin/main ||
+             ! git merge-base --is-ancestor "$MERGE_SHA" refs/remotes/origin/main; then
             echo "::error::The supplied merge commit is not present in main."
             exit 1
           fi
