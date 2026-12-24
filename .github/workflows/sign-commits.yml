@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -64,7 +65,11 @@ jobs:
           branch_ref="$GITHUB_REF"
           branch="${GITHUB_REF#refs/heads/}"
           if [[ "$branch_ref" != refs/heads/* ]]; then
-            echo "::error::The signing workflow only accepts branch push events."
+            echo "::error::The signing workflow only accepts branch refs."
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$branch" != release/v* ]]; then
+            echo "::error::Manual signing is restricted to release branches."
             exit 1
           fi
           if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then

@@ -1,0 +1,224 @@
+name: Prepare Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable release version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: prepare-release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Validate version and update Cargo.toml
+        id: version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Prepare Release must be dispatched from main."
+            exit 1
+          fi
+          python3 - "$RELEASE_VERSION" <<'PY'
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          version = sys.argv[1]
+          pattern = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+          match = pattern.fullmatch(version)
+          if match is None:
+              raise SystemExit("Version must use stable MAJOR.MINOR.PATCH format without a v prefix.")
+
+          manifest_path = Path("Cargo.toml")
+          manifest_text = manifest_path.read_text()
+          manifest = tomllib.loads(manifest_text)
+          current = manifest["package"]["version"]
+          current_match = pattern.fullmatch(current)
+          if current_match is None:
+              raise SystemExit(f"Current Cargo package version is not a stable MAJOR.MINOR.PATCH version: {current}")
+
+          lock = tomllib.loads(Path("Cargo.lock").read_text())
+          locked = [package["version"] for package in lock["package"] if package["name"] == manifest["package"]["name"]]
+          if locked != [current]:
+              raise SystemExit(f"Cargo.lock package version does not match Cargo.toml: {locked} vs {current}")
+
+          if tuple(map(int, match.groups())) <= tuple(map(int, current_match.groups())):
+              raise SystemExit(f"New version {version} must be greater than current version {current}.")
+
+          lines = manifest_text.splitlines()
+          in_package = False
+          replacements = 0
+          for index, line in enumerate(lines):
+              if line.strip() == "[package]":
+                  in_package = True
+                  continue
+              if in_package and re.fullmatch(r"\s*\[.*\]\s*", line):
+                  in_package = False
+              if in_package and re.match(r"\s*version\s*=", line):
+                  lines[index], count = re.subn(r'(")[^"]+(")', rf'\g<1>{version}\g<2>', line, count=1)
+                  replacements += count
+
+          if replacements != 1:
+              raise SystemExit(f"Expected one [package].version entry, found {replacements}.")
+
+          manifest_path.write_text("\n".join(lines) + "\n")
+          PY
+          branch="release/v${RELEASE_VERSION}"
+          tag="v${RELEASE_VERSION}"
+          if ! tag_refs="$(git ls-remote --tags origin "refs/tags/${tag}")"; then
+            echo "::error::Could not inspect remote tags."
+            exit 1
+          fi
+          if [[ -n "$tag_refs" ]]; then
+            echo "::error::Tag ${tag} already exists."
+            exit 1
+          fi
+          if ! branch_refs="$(git ls-remote --heads origin "refs/heads/${branch}")"; then
+            echo "::error::Could not inspect remote branches."
+            exit 1
+          fi
+          if [[ -n "$branch_refs" ]]; then
+            echo "::error::Branch ${branch} already exists."
+            exit 1
+          fi
+          echo "branch=${branch}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Regenerate Cargo.lock with the pinned toolchain
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
+          test -n "$rust_toolchain"
+          rustup toolchain install "$rust_toolchain" --profile minimal
+          cargo +"$rust_toolchain" update --workspace
+          cargo +"$rust_toolchain" metadata --locked --format-version 1 >/dev/null
+          python3 - "$RELEASE_VERSION" <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          expected = sys.argv[1]
+          manifest = tomllib.loads(Path("Cargo.toml").read_text())
+          lock = tomllib.loads(Path("Cargo.lock").read_text())
+          package_name = manifest["package"]["name"]
+          locked = [package["version"] for package in lock["package"] if package["name"] == package_name]
+          if locked != [expected]:
+              raise SystemExit(f"Cargo.lock does not contain exactly one {package_name} {expected} entry: {locked}")
+          PY
+          git diff --check
+
+      - name: Commit and push release branch
+        id: push
+        env:
+          RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --create "$RELEASE_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock
+          git diff --cached --check
+          git commit -m "Prepare release v${RELEASE_VERSION}"
+          unsigned_sha="$(git rev-parse HEAD)"
+          git push --set-upstream origin "$RELEASE_BRANCH"
+          echo "unsigned_sha=${unsigned_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Dispatch commit signing and source validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
+          UNSIGNED_SHA: ${{ steps.push.outputs.unsigned_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run sign-commits.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+          sign_run_id=""
+          for attempt in {1..30}; do
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign-commits.yml/runs?branch=${RELEASE_BRANCH}&event=workflow_dispatch&per_page=20")"
+            sign_run_id="$(jq -r --arg sha "$UNSIGNED_SHA" '.workflow_runs | map(select(.head_sha == $sha)) | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
+            if [[ -n "$sign_run_id" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          if [[ -z "$sign_run_id" ]]; then
+            echo "::error::The Sign workflow run could not be located."
+            exit 1
+          fi
+          gh run watch "$sign_run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
+
+      - name: Verify signed commit and CI status
+        id: signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
+          EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
+        shell: bash
+        run: |
+          set -euo pipefail
+          signed_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${RELEASE_BRANCH}" --jq '.object.sha')"
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}")"
+          verified="$(jq -r --arg email "$EXPECTED_SIGNER_EMAIL" '.commit.verification.verified == true and .commit.committer.email == $email' <<< "$commit")"
+          if [[ "$verified" != "true" ]]; then
+            echo "::error::The release commit is not GitHub-Verified with the configured signing identity."
+            exit 1
+          fi
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}/status")"
+          ci_state="$(jq -r '[.statuses[] | select(.context == "CI")][0].state // ""' <<< "$status")"
+          if [[ "$ci_state" != "success" ]]; then
+            echo "::error::The release commit does not have a successful CI status."
+            exit 1
+          fi
+          echo "sha=${signed_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Open release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          SIGNED_SHA: ${{ steps.signed.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr_url="$(gh pr create \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head "$RELEASE_BRANCH" \
+            --title "Prepare release v${RELEASE_VERSION}" \
+            --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow at ${SIGNED_SHA}. Merge this PR to create the release tag and start the build pipeline.")"
+          {
+            echo "## Release candidate prepared"
+            echo
+            echo "- Version: \`v${RELEASE_VERSION}\`"
+            echo "- Signed commit: \`${SIGNED_SHA}\`"
+            echo "- Pull request: ${pr_url}"
+          } >> "$GITHUB_STEP_SUMMARY"

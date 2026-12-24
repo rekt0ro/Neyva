@@ -3,6 +3,7 @@ name: Build and Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -40,11 +41,11 @@ jobs:
           expected_sha: ${{ github.sha }}
 
       - name: Build release binary
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         run: cargo build --release --locked --package neyva --bin neyva --all-features
 
       - name: Verify x86_64 binary and audio linkage
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           BINARY=target/release/neyva
           test -x "$BINARY"
@@ -57,7 +58,7 @@ jobs:
           fi
 
       - name: Upload tested binary
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-neyva-x86_64-binary
@@ -65,7 +66,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   package-deb-and-tarball:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     name: Build DEB and tar.gz
     needs: verify
     runs-on: ubuntu-26.04
@@ -259,7 +260,7 @@ jobs:
           retention-days: 7
 
   package-rpm:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     name: Build Fedora RPM
     needs: verify
     runs-on: ubuntu-26.04
@@ -438,7 +439,7 @@ jobs:
           retention-days: 7
 
   publish-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v')
     name: Publish GitHub Release
     needs:
       - verify
