@@ -1,4 +1,5 @@
 name: Release
+run-name: Release
 
 on:
   pull_request:
