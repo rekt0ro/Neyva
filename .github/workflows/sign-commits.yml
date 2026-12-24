@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - "**"
+    paths:
+      - "**"
   workflow_dispatch:
 
 permissions:
@@ -12,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   sign:
