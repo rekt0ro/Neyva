@@ -20,6 +20,15 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Verify release tag ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "::error::Build and Release must run against a v-prefixed tag."
+            exit 1
+          fi
+
       - name: Verify release tag matches Cargo version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |

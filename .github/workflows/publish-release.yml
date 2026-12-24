@@ -11,6 +11,7 @@ permissions:
   actions: write
   contents: write
   pull-requests: read
+  statuses: read
 
 concurrency:
   group: publish-release-pr-${{ github.event.pull_request.number }}

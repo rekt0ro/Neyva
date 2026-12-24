@@ -12,6 +12,7 @@ permissions:
   actions: write
   contents: write
   pull-requests: write
+  statuses: read
 
 concurrency:
   group: prepare-release-${{ inputs.version }}
