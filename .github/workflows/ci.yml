@@ -73,6 +73,8 @@ jobs:
           persist-credentials: false
 
       - name: Verify source
+        id: verify
         uses: ./
         with:
           expected_sha: ${{ steps.head.outputs.sha }}
+
