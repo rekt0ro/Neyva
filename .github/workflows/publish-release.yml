@@ -1,0 +1,123 @@
+name: Publish Release Tag
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - main
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: read
+  statuses: read
+
+concurrency:
+  group: publish-release-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/v')
+    name: Create tag and start release build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out validated release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Verify merged release candidate
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref }}
+          RELEASE_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+          EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$BASE_BRANCH" != "main" ]]; then
+            echo "::error::Release PR must come from a branch in this repository and target main."
+            exit 1
+          fi
+          version="${RELEASE_BRANCH#release/v}"
+          if [[ "$RELEASE_BRANCH" != "release/v${version}" || ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Release branch must use release/vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          if [[ -z "$MERGE_SHA" || "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
+            echo "::error::Could not resolve the merged release source."
+            exit 1
+          fi
+          python3 - "$version" <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          expected = sys.argv[1]
+          manifest = tomllib.loads(Path("Cargo.toml").read_text())
+          lock = tomllib.loads(Path("Cargo.lock").read_text())
+          package_name = manifest["package"]["name"]
+          locked = [package["version"] for package in lock["package"] if package["name"] == package_name]
+          if manifest["package"]["version"] != expected or locked != [expected]:
+              raise SystemExit(f"Release version mismatch: Cargo.toml={manifest['package']['version']}, Cargo.lock={locked}, tag={expected}")
+          PY
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}")"
+          verified="$(jq -r --arg email "$EXPECTED_SIGNER_EMAIL" '.commit.verification.verified == true and .commit.committer.email == $email' <<< "$commit")"
+          if [[ "$verified" != "true" ]]; then
+            echo "::error::Release source is not GitHub-Verified with the configured signing identity."
+            exit 1
+          fi
+          status="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/status")"
+          ci_state="$(jq -r '[.statuses[] | select(.context == "CI")][0].state // ""' <<< "$status")"
+          if [[ "$ci_state" != "success" ]]; then
+            echo "::error::Release source does not have a successful CI status."
+            exit 1
+          fi
+          release_tree="$(git rev-parse "${RELEASE_SHA}^{tree}")"
+          merge_tree="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${MERGE_SHA}" --jq '.tree.sha')"
+          if [[ "$release_tree" != "$merge_tree" ]]; then
+            echo "::error::The merged tree differs from the CI-validated release tree. No tag was created."
+            exit 1
+          fi
+          tag="v${version}"
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::Tag ${tag} already exists."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "merge_sha=${MERGE_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Create release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          MERGE_SHA: ${{ steps.release.outputs.merge_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f "ref=refs/tags/${RELEASE_TAG}" \
+            -f "sha=${MERGE_SHA}"
+
+      - name: Dispatch tag-based release workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+          {
+            echo "## Release build dispatched"
+            echo
+            echo "- Tag: \`${RELEASE_TAG}\`"
+            echo "- Workflow: [Build and Release](https://github.com/${GITHUB_REPOSITORY}/actions/workflows/release.yml)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -2,9 +2,15 @@ name: CI
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ci-pr-${{ github.event.pull_request.number }}
@@ -16,36 +22,57 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-
-      - name: Verify PR head signature
+      - name: Resolve verified PR head
+        id: head
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
         run: |
           set -euo pipefail
-          verified=false
-          for attempt in {1..15}; do
-            if response="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${EXPECTED_SHA}" 2>/dev/null)"; then
-              verified="$(jq -r --arg email "$EXPECTED_SIGNER_EMAIL" '.commit.verification.verified == true and .commit.committer.email == $email' <<< "$response")"
+          for attempt in {1..60}; do
+            if ! pull_request="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" 2>/dev/null)"; then
+              sleep 5
+              continue
+            fi
+
+            state="$(jq -r '.state // ""' <<< "$pull_request")"
+            if [[ "$state" != "open" ]]; then
+              echo "::error::Pull request #${PR_NUMBER} is no longer open."
+              exit 1
+            fi
+
+            head_repository="$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")"
+            if [[ "$head_repository" != "$GITHUB_REPOSITORY" ]]; then
+              echo "::error::Pull request #${PR_NUMBER} must use a branch in $GITHUB_REPOSITORY so the Sign workflow can verify its head."
+              exit 1
+            fi
+
+            head_sha="$(jq -r '.head.sha // ""' <<< "$pull_request")"
+            if [[ -n "$head_sha" ]] && commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${head_sha}" 2>/dev/null)"; then
+              verified="$(jq -r --arg email "$EXPECTED_SIGNER_EMAIL" '.commit.verification.verified == true and .commit.committer.email == $email' <<< "$commit")"
               if [[ "$verified" == "true" ]]; then
-                break
+                echo "sha=$head_sha" >> "$GITHUB_OUTPUT"
+                echo "Using GitHub-verified PR head $head_sha (event SHA: $EVENT_HEAD_SHA)."
+                exit 0
               fi
             fi
-            sleep 2
+
+            sleep 5
           done
-          if [[ "$verified" != "true" ]]; then
-            echo "::error::PR head ${EXPECTED_SHA} is not verified with the configured signing identity. The Sign workflow must publish the signed commit before CI can run."
-            exit 1
-          fi
+
+          echo "::error::Pull request #${PR_NUMBER} did not reach a GitHub-verified head signed by $EXPECTED_SIGNER_EMAIL within 5 minutes."
+          exit 1
+
+      - name: Check out verified source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.head.outputs.sha }}
+          persist-credentials: false
 
       - name: Verify source
         uses: ./
         with:
-          expected_sha: ${{ github.event.pull_request.head.sha }}
+          expected_sha: ${{ steps.head.outputs.sha }}

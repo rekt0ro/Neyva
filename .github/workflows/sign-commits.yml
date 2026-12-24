@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name != 'push' || !github.event.forced || github.event.head_commit.committer.email != 'vultazhh@gmail.com' }}
 
 jobs:
   sign:
@@ -47,6 +48,8 @@ jobs:
           GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
           GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
           EXPECTED_SHA: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+          PUSH_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -64,7 +67,11 @@ jobs:
           branch_ref="$GITHUB_REF"
           branch="${GITHUB_REF#refs/heads/}"
           if [[ "$branch_ref" != refs/heads/* ]]; then
-            echo "::error::The signing workflow only accepts branch push events."
+            echo "::error::The signing workflow only accepts branch refs."
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$branch" != release/v* ]]; then
+            echo "::error::Manual signing is restricted to release branches."
             exit 1
           fi
           if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
@@ -191,8 +198,19 @@ jobs:
           echo "GitHub reports Verified for signed commit $signed_sha."
 
           has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
+          signature_only_push=false
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$PUSH_FORCED" == "true" && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]]; then
+            before_tree="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${PUSH_BEFORE}" --jq '.commit.tree.sha' 2>/dev/null || true)"
+            signed_tree="$(jq -r '.commit.tree.sha // ""' "$api_response")"
+            if [[ -n "$before_tree" && "$before_tree" == "$signed_tree" ]]; then
+              signature_only_push=true
+            fi
+          fi
+
           needs_validation=false
-          if [[ "$has_open_pr" != "true" ]]; then
+          if [[ "$signature_only_push" == "true" ]]; then
+            echo "Signature-only force push; the original run validates the unchanged source tree."
+          elif [[ "$has_open_pr" != "true" ]]; then
             if [[ "$branch_ref" == "refs/heads/main" || "$did_sign" == "true" ]]; then
               needs_validation=true
             else
