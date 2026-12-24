@@ -26,7 +26,7 @@ runs:
       run: mkdir -p "/tmp/neyva-apt-archives/partial"
 
     - name: Cache APT packages
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: /tmp/neyva-apt-archives
         key: ubuntu-26.04-x86_64-apt-archives-v4-build-${{ hashFiles('scripts/ci/ubuntu-build-dependencies.sh') }}-${{ steps.apt-cache-window.outputs.week }}
@@ -53,8 +53,34 @@ runs:
         printf 'Pango: %s\n' "$(pkg-config --modversion pango)"
         printf 'PipeWire: %s\n' "$(pkg-config --modversion libpipewire-0.3)"
 
+    - name: Resolve native build cache fingerprint
+      id: native-build
+      shell: bash
+      run: |
+        set -euo pipefail
+        versions="$(
+          for package in gtk4 libadwaita-1 pango libpipewire-0.3 alsa; do
+            printf '%s=' "$package"
+            pkg-config --modversion "$package"
+          done
+          printf 'gcc='
+          gcc -dumpfullversion -dumpversion
+          printf 'clang='
+          clang --version | head -n 1
+          printf 'linker='
+          ld --version | head -n 1
+        )"
+        fingerprint="$(printf '%s\n' "$versions" | sha256sum | cut -d' ' -f1)"
+        echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Rust build artifacts
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: target
+        key: ubuntu-26.04-${{ runner.arch }}-neyva-target-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/ci/ubuntu-build-dependencies.sh') }}-${{ steps.native-build.outputs.fingerprint }}
+
     - name: Cache Cargo downloads
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           ~/.cargo/registry
@@ -64,7 +90,7 @@ runs:
           ubuntu-26.04-rust-
 
     - name: Cache Rust toolchain
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ~/.rustup/toolchains
         key: ubuntu-26.04-rust-toolchain-${{ hashFiles('rust-toolchain.toml') }}
