@@ -246,7 +246,7 @@ jobs:
           set -euo pipefail
           for attempt in {1..180}; do
             checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
-            ci_check="$(jq -c --arg sha "$RELEASE_SHA" --arg pr "$PR_NUMBER" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
+            ci_check="$(jq -c --arg sha "$RELEASE_SHA" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha)] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
             if [[ -n "$ci_check" ]]; then
               ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
               ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
