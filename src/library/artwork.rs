@@ -1332,9 +1332,9 @@ fn cover_art_archive_redirect_url(location: &str, release_id: &str) -> Option<St
     let allowed_host = host == "archive.org"
         || host == "s3.us.archive.org"
         || host.strip_suffix(".us.archive.org").is_some_and(|prefix| {
-            prefix
-                .strip_prefix("ia")
-                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+            prefix.strip_prefix("ia").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
         });
     if !allowed_host {
         return None;
@@ -2064,7 +2064,10 @@ mod tests {
                 "http://s3.us.archive.org/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
                 release_id
             ),
-            Some("https://s3.us.archive.org/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+            Some(
+                "https://s3.us.archive.org/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg"
+                    .to_owned()
+            )
         );
         assert_eq!(
             super::cover_art_archive_redirect_url(
@@ -2078,7 +2081,10 @@ mod tests {
                 "https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
                 release_id
             ),
-            Some("https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+            Some(
+                "https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg"
+                    .to_owned()
+            )
         );
         assert_eq!(
             super::cover_art_archive_redirect_url(
