@@ -1,11 +1,15 @@
 <p align="center">
-  <img src="data/icons/io.github.rekt0ro.Neyva.svg" width="96" alt="Neyva icon">
+  <img src="data/icons/io.github.rekt0ro.Neyva.svg" width="104" alt="Neyva icon">
 </p>
 
 <h1 align="center">Neyva</h1>
 
 <p align="center">
-  A Linux music player built with Rust, GTK4 and libadwaita.
+  A native music player for Linux.
+</p>
+
+<p align="center">
+  Built with Rust, GTK4, and libadwaita.
 </p>
 
 <p align="center">
@@ -19,33 +23,73 @@
 <table>
   <tr>
     <td rowspan="2" width="68%">
-      <img src="docs/Screenshot From 2026-12-11 23-44-29.png" width="100%" alt="Neyva main screenshot">
+      <img src="docs/Screenshot%20From%202026-12-11%2023-44-29.png" width="100%" alt="Neyva main interface">
     </td>
     <td width="32%">
-      <img src="docs/Screenshot From 2026-12-11 23-45-33.png" width="100%" alt="Neyva screenshot 2">
+      <img src="docs/Screenshot%20From%202026-12-11%2023-45-33.png" width="100%" alt="Neyva interface">
     </td>
   </tr>
   <tr>
     <td>
-      <img src="docs/Screenshot From 2026-12-11 23-46-01.png" width="100%" alt="Neyva screenshot 3">
+      <img src="docs/Screenshot%20From%202026-12-11%2023-46-01.png" width="100%" alt="Neyva interface">
     </td>
   </tr>
 </table>
 
+## Overview
+
+Neyva is a desktop music player for managing and playing local music collections. It combines library browsing, playback controls, audio inspection, metadata features, and Linux desktop integration in a native GTK interface.
+
 ## Features
 
-- **Library:** Organize local tracks by album, artist, genre, and playlist. Includes search, favorites, and watched folders.
-- **Audio:** PipeWire output by default, with optional ALSA Direct. Native PCM bypasses Neyva’s DSP and software volume.
-- **Playback:** Persistent queue, shuffle and repeat, waveform seeking, spectrum visualizer, and optional trailing-silence skipping.
-- **Audio inspection:** Flags suspected lossy transcodes, upsampling, bandwidth cuts, and padded bit depth.
-- **Metadata:** Cover art, artist portraits, synced lyrics, and fingerprint-based track identification.
-- **Desktop:** MPRIS, global shortcuts, notifications, and system, light, and dark appearance.
+### Music library
+
+- Browse albums, artists, genres, and playlists.
+- Search and manage favorites.
+- Monitor watched folders for library changes.
+
+### Playback
+
+- Persistent playback queue.
+- Shuffle and repeat.
+- Waveform-based seeking.
+- Spectrum visualizer.
+- Optional trailing-silence skipping.
+
+### Audio output
+
+- PipeWire output by default.
+- Optional ALSA Direct output.
+- Native PCM mode that bypasses Neyva's DSP and software volume controls.
+
+### Audio analysis
+
+Identify potential audio-file quality issues, including:
+
+- Suspected lossy transcodes.
+- Upsampling.
+- Bandwidth limitations.
+- Padded bit depth.
+
+### Metadata
+
+- Album cover artwork.
+- Artist portraits.
+- Synchronized lyrics.
+- Fingerprint-based track identification.
+
+### Linux desktop integration
+
+- MPRIS media controls.
+- Global keyboard shortcuts.
+- Desktop notifications.
+- System, light, and dark appearance modes.
 
 ## Installation
 
-Download a package from the [latest release](https://github.com/rekt0ro/Neyva/releases/latest).
+Download the package for your distribution from the [latest release](https://github.com/rekt0ro/Neyva/releases/latest).
 
-| Package | Compatible systems |
+| Package | Supported distributions |
 |---|---|
 | `.deb` | Ubuntu 26.04+, Debian 14 |
 | `.rpm` | Fedora 44+ |
@@ -53,12 +97,19 @@ Download a package from the [latest release](https://github.com/rekt0ro/Neyva/re
 
 ## Build from source
 
-**Build requirements:**
+### Requirements
 
-- **Toolchain:** Rust, C/C++, `make`, `pkg-config`, Clang, and `libclang`.
-- **GUI:** GTK 4.22+, libadwaita 1.9+, Pango 1.56+, and GdkPixbuf development files.
-- **Database:** SQLite with FTS5 support.
-- **Audio:** PipeWire 0.3.50+ with SPA development files.
+| Component | Requirement |
+|---|---|
+| Toolchain | Rust, C/C++, `make`, `pkg-config`, Clang, `libclang` |
+| GTK | GTK 4.22+ |
+| libadwaita | 1.9+ |
+| Pango | 1.56+ |
+| Graphics | GdkPixbuf development files |
+| Database | SQLite with FTS5 support |
+| Audio | PipeWire 0.3.50+ and SPA development files |
+
+### Build and run
 
 ```bash
 git clone https://github.com/rekt0ro/Neyva.git
@@ -66,7 +117,14 @@ cd Neyva
 cargo run --release
 ```
 
-For ALSA Direct, install the ALSA development files (`alsa-lib-devel` on Fedora or `libasound2-dev` on Debian/Ubuntu) and run:
+### ALSA Direct
+
+ALSA Direct is an optional build feature. Install the ALSA development files first:
+
+- Fedora: `alsa-lib-devel`
+- Debian/Ubuntu: `libasound2-dev`
+
+Then build with:
 
 ```bash
 cargo run --release --features alsa-direct
@@ -74,4 +132,9 @@ cargo run --release --features alsa-direct
 
 ## License
 
-Neyva is licensed under **GPL-3.0-only**. Bundled Adwaita Sans fonts and symbolic icons retain their upstream licenses: SIL OFL 1.1 and LGPL 3.0 or CC BY-SA 3.0 US, respectively.
+Neyva is licensed under **GPL-3.0-only**.
+
+Bundled Adwaita Sans fonts and symbolic icons retain their respective upstream licenses:
+
+- Adwaita Sans: SIL OFL 1.1
+- Symbolic icons: LGPL 3.0 or CC BY-SA 3.0 US
