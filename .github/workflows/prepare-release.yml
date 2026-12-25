@@ -11,7 +11,6 @@ on:
 permissions:
   actions: write
   contents: write
-  checks: read
   pull-requests: write
 
 concurrency:
@@ -167,7 +166,7 @@ jobs:
             -f "target_sha=$UNSIGNED_SHA"
           expected_title="Sign $RELEASE_BRANCH @ $UNSIGNED_SHA"
           sign_run_id=""
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
             sign_run_id="$(jq -r --arg title "$expected_title" --arg started "$dispatch_started_at" '
               .workflow_runs
@@ -205,6 +204,77 @@ jobs:
           fi
           echo "sha=${signed_sha}" >> "$GITHUB_OUTPUT"
 
+      - name: Dispatch and wait for release validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
+          SIGNED_SHA: ${{ steps.signed.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          dispatch_started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          gh workflow run ci-security.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH" \
+            -f "expected_sha=$SIGNED_SHA" \
+            -f "base_ref=main" \
+            -f "head_ref=$RELEASE_BRANCH"
+
+          ci_run_id=""
+          for _ in {1..30}; do
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${SIGNED_SHA}&event=workflow_dispatch&per_page=100")"
+            ci_run_id="$(jq -r --arg sha "$SIGNED_SHA" --arg started "$dispatch_started_at" '
+              .workflow_runs
+              | map(select(.path == ".github/workflows/ci-security.yml" and .head_sha == $sha and .created_at >= $started))
+              | sort_by(.created_at)
+              | last
+              | .id // empty
+            ' <<< "$runs")"
+            if [[ -n "$ci_run_id" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          if [[ -z "$ci_run_id" ]]; then
+            echo "::error::The release validation run could not be located."
+            exit 1
+          fi
+
+          for attempt in {1..180}; do
+            jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/jobs?per_page=100")"
+            verify_job="$(jq -c '[.jobs[]? | select(.name == "Verify")] | last // empty' <<< "$jobs")"
+            audit_job="$(jq -c '[.jobs[]? | select(.name == "Audit")] | last // empty' <<< "$jobs")"
+            deps_job="$(jq -c '[.jobs[]? | select(.name == "Deps")] | last // empty' <<< "$jobs")"
+            all_found=true
+            all_completed=true
+            all_success=true
+            for job in "$verify_job" "$audit_job" "$deps_job"; do
+              if [[ -z "$job" ]]; then
+                all_found=false
+                all_completed=false
+                continue
+              fi
+              status="$(jq -r '.status // ""' <<< "$job")"
+              conclusion="$(jq -r '.conclusion // ""' <<< "$job")"
+              if [[ "$status" != "completed" ]]; then
+                all_completed=false
+              elif [[ "$conclusion" != "success" ]]; then
+                all_success=false
+              fi
+            done
+            if [[ "$all_found" == true && "$all_completed" == true ]]; then
+              if [[ "$all_success" != true ]]; then
+                echo "::error::At least one release validation job failed."
+                exit 1
+              fi
+              echo "Verify, Audit, and Deps passed for ${SIGNED_SHA}."
+              exit 0
+            fi
+            if [[ "$attempt" -eq 180 ]]; then
+              echo "::error::Timed out waiting for Verify, Audit, and Deps on ${SIGNED_SHA}."
+              exit 1
+            fi
+            sleep 30
+          done
+
       - name: Open release pull request
         id: pull-request
         env:
@@ -226,7 +296,7 @@ jobs:
               --base main \
               --head "$RELEASE_BRANCH" \
               --title "Prepare release v${RELEASE_VERSION}" \
-              --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow. Merge this PR to create the release tag and start the build pipeline.")"
+              --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed Verify, Audit, and Deps on the exact signed release commit. After merging, run the Release workflow from main and provide only this release branch name to create the tag and start the build pipeline.")"
             pr_number="${pr_url##*/}"
             pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}")"
           fi
@@ -244,34 +314,6 @@ jobs:
             echo "- Version: \`v${RELEASE_VERSION}\`"
             echo "- Signed commit: \`${SIGNED_SHA}\`"
             echo "- Pull request: ${pr_url}"
+            echo "- Verify, Audit, and Deps completed successfully for the signed release commit."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Wait for release pull request CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ steps.signed.outputs.sha }}
-          PR_NUMBER: ${{ steps.pull-request.outputs.number }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for attempt in {1..180}; do
-            checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
-            ci_check="$(jq -c --arg sha "$RELEASE_SHA" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha)] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
-            if [[ -n "$ci_check" ]]; then
-              ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
-              ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
-              if [[ "$ci_status" == "completed" ]]; then
-                if [[ "$ci_conclusion" != "success" ]]; then
-                  echo "::error::Release PR #${PR_NUMBER} CI completed with conclusion: ${ci_conclusion}."
-                  exit 1
-                fi
-                echo "Release PR #${PR_NUMBER} passed Verify for ${RELEASE_SHA}."
-                exit 0
-              fi
-            fi
-            if [[ "$attempt" -eq 180 ]]; then
-              echo "::error::Timed out waiting for Verify on release PR #${PR_NUMBER}."
-              exit 1
-            fi
-            sleep 30
-          done

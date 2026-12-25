@@ -2,9 +2,6 @@ name: Sign
 run-name: Sign ${{ inputs.target_branch || github.ref_name }} @ ${{ inputs.target_sha || github.sha }}
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       target_branch:
@@ -24,35 +21,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-main:
-    name: Verify main commit
-    if: github.event_name == 'push'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Verify GitHub commit signature
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${EXPECTED_SHA}")"
-          verified="$(jq -r '.commit.verification.verified // false' <<< "$commit")"
-          if [[ "$verified" != "true" ]]; then
-            echo "::error::GitHub did not verify main commit ${EXPECTED_SHA}."
-            exit 1
-          fi
-          echo "GitHub verified main commit ${EXPECTED_SHA}."
-
   sign-release:
     name: Sign release candidate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: write
     steps:
+      - name: Validate signing request
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          EXPECTED_SHA: ${{ inputs.target_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release signing must be dispatched from main."
+            exit 1
+          fi
+          if [[ ! "$TARGET_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Only release/vMAJOR.MINOR.PATCH branches can be signed."
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The target commit SHA is invalid."
+            exit 1
+          fi
+          git check-ref-format --branch "$TARGET_BRANCH" >/dev/null
+
       - name: Check out exact release candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
