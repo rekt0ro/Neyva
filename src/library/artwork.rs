@@ -1349,12 +1349,19 @@ fn cover_art_archive_redirect_url(location: &str, release_id: &str) -> Option<St
     }
 
     let release_prefix = format!("mbid-{release_id}/");
+    let archive_shard_path = path
+        .strip_prefix('/')
+        .and_then(|path| path.split_once("/items/"))
+        .is_some_and(|(shard, suffix)| {
+            !shard.is_empty()
+                && shard.bytes().all(|byte| byte.is_ascii_digit())
+                && suffix.starts_with(&release_prefix)
+        });
     let allowed_path = [
         format!("/download/{release_prefix}"),
-        format!("/8/items/{release_prefix}"),
         format!("/{release_prefix}"),
     ];
-    if !allowed_path.iter().any(|prefix| path.starts_with(prefix))
+    if (!archive_shard_path && !allowed_path.iter().any(|prefix| path.starts_with(prefix)))
         || path.split('/').any(|segment| matches!(segment, "." | ".."))
     {
         return None;
@@ -2074,7 +2081,20 @@ mod tests {
                 "https://ia800303.us.archive.org/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
                 release_id
             ),
-            Some("https://ia800303.us.archive.org/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+            Some(
+                "https://ia800303.us.archive.org/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "http://ia600307.us.archive.org/6/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            Some(
+                "https://ia600307.us.archive.org/6/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg"
+                    .to_owned()
+            )
         );
         assert_eq!(
             super::cover_art_archive_redirect_url(
