@@ -1,24 +1,11 @@
 name: Release
-run-name: Release
+run-name: Release ${{ inputs.release_branch }}
 
 on:
-  pull_request:
-    types:
-      - closed
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       release_branch:
-        description: Release branch name (release/vMAJOR.MINOR.PATCH)
-        required: true
-        type: string
-      release_sha:
-        description: Exact GitHub-verified release commit SHA
-        required: true
-        type: string
-      merge_sha:
-        description: Exact merge commit SHA already present in main
+        description: Merged release branch name (release/vMAJOR.MINOR.PATCH)
         required: true
         type: string
 
@@ -26,22 +13,53 @@ permissions:
   actions: write
   contents: write
   checks: read
+  pull-requests: read
 
 concurrency:
-  group: publish-release-${{ github.event.pull_request.number || inputs.release_sha }}
+  group: publish-release-${{ inputs.release_branch }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'release/v'))
     name: Publish
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
+      - name: Validate release branch and resolve merged PR
+        id: release-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ inputs.release_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release publishing must be dispatched from main."
+            exit 1
+          fi
+          if [[ ! "$RELEASE_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Release branch must use release/vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          closed_prs="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=closed -f "head=${GITHUB_REPOSITORY_OWNER}:${RELEASE_BRANCH}" -F per_page=100)"
+          release_pr="$(jq -c --arg branch "$RELEASE_BRANCH" --arg repository "$GITHUB_REPOSITORY" '[.[] | select(.head.ref == $branch and .head.repo.full_name == $repository and .base.ref == "main" and .merged_at != null)] | sort_by(.merged_at) | last // empty' <<< "$closed_prs")"
+          if [[ -z "$release_pr" ]]; then
+            echo "::error::No merged release PR was found for $RELEASE_BRANCH."
+            exit 1
+          fi
+          release_sha="$(jq -r '.head.sha // ""' <<< "$release_pr")"
+          merge_sha="$(jq -r '.merge_commit_sha // ""' <<< "$release_pr")"
+          if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ || ! "$merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The merged release PR does not contain valid source and merge SHAs."
+            exit 1
+          fi
+          echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+
       - name: Check out validated release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.release_sha }}
+          ref: ${{ steps.release-pr.outputs.release_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -49,19 +67,15 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ github.event.pull_request.head.ref || inputs.release_branch }}
-          RELEASE_SHA: ${{ github.event.pull_request.head.sha || inputs.release_sha }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || inputs.merge_sha }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref || 'main' }}
+          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          RELEASE_SHA: ${{ steps.release-pr.outputs.release_sha }}
+          MERGE_SHA: ${{ steps.release-pr.outputs.merge_sha }}
+          HEAD_REPOSITORY: ${{ github.repository }}
+          BASE_BRANCH: main
           EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Manual release publishing must be dispatched from main."
-            exit 1
-          fi
           if [[ "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || "$BASE_BRANCH" != "main" ]]; then
             echo "::error::Release PR must come from a branch in this repository and target main."
             exit 1

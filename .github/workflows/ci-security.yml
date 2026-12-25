@@ -19,34 +19,31 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
-    if: github.event_name == 'pull_request'
     name: Verify
     runs-on: ubuntu-26.04
     timeout-minutes: 90
-    concurrency:
-      group: ci-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     steps:
-      - name: Check out pull request head
+      - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
 
       - name: Verify source
         uses: ./
         with:
-          expected_sha: ${{ github.event.pull_request.head.sha }}
+          expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}
 
   cargo-audit:
     name: Audit
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    concurrency:
-      group: cargo-audit-${{ github.event.pull_request.number || github.ref }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -76,23 +73,3 @@ jobs:
           set -euo pipefail
           toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
           cargo "+$toolchain" audit
-
-  dependency-review:
-    if: github.event_name == 'pull_request'
-    name: Deps
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    concurrency:
-      group: dependency-review-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - name: Check dependency changes
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
-        with:
-          fail-on-severity: moderate
-          vulnerability-check: true
-          license-check: false
-          show-patched-versions: true

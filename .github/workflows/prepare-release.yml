@@ -226,7 +226,7 @@ jobs:
               --base main \
               --head "$RELEASE_BRANCH" \
               --title "Prepare release v${RELEASE_VERSION}" \
-              --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow. Merge this PR to create the release tag and start the build pipeline.")"
+              --body "Updates Cargo.toml and Cargo.lock to v${RELEASE_VERSION}. The release commit is GitHub-Verified and passed the repository source-validation workflow. After merging, run the Release workflow from main and provide only this release branch name to create the tag and start the build pipeline.")"
             pr_number="${pr_url##*/}"
             pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}")"
           fi
