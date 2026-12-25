@@ -159,9 +159,19 @@ jobs:
             exit 1
           fi
           tag="v${version}"
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
-            echo "::error::Tag ${tag} already exists."
-            exit 1
+          if existing_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" 2>/dev/null)"; then
+            existing_type="$(jq -r '.object.type // ""' <<< "$existing_ref")"
+            existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_ref")"
+            if [[ "$existing_type" == "tag" ]]; then
+              existing_tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${existing_sha}")"
+              existing_type="$(jq -r '.object.type // ""' <<< "$existing_tag")"
+              existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_tag")"
+            fi
+            if [[ "$existing_type" != "commit" || "$existing_sha" != "$MERGE_SHA" ]]; then
+              echo "::error::Tag ${tag} already exists but does not point to the validated release commit."
+              exit 1
+            fi
+            echo "Existing tag ${tag} already points to the validated merge commit; continuing recovery."
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "merge_sha=${MERGE_SHA}" >> "$GITHUB_OUTPUT"
@@ -174,9 +184,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-            -f "ref=refs/tags/${RELEASE_TAG}" \
-            -f "sha=${MERGE_SHA}"
+          if existing_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>/dev/null)"; then
+            existing_type="$(jq -r '.object.type // ""' <<< "$existing_ref")"
+            existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_ref")"
+            if [[ "$existing_type" == "tag" ]]; then
+              existing_tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${existing_sha}")"
+              existing_type="$(jq -r '.object.type // ""' <<< "$existing_tag")"
+              existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_tag")"
+            fi
+            if [[ "$existing_type" != "commit" || "$existing_sha" != "$MERGE_SHA" ]]; then
+              echo "::error::Refusing to overwrite tag ${RELEASE_TAG}; it points to a different object."
+              exit 1
+            fi
+            echo "Tag ${RELEASE_TAG} already points to the validated merge commit."
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${RELEASE_TAG}" \
+              -f "sha=${MERGE_SHA}"
+          fi
 
       - name: Dispatch and verify release build
         env:
