@@ -1375,31 +1375,12 @@ fn fetch_cover_art_archive_image(release_id: &str) -> anyhow::Result<Option<Vec<
         anyhow::bail!("MusicBrainz returned an invalid release ID");
     }
 
-    let url = format!("{COVER_ART_ARCHIVE_API}{release_id}/front");
-    let mut response = musicbrainz_client()
-        .get(&url)
-        .header("Accept", "image/avif,image/webp,image/png,image/jpeg")
-        .config()
-        .max_redirects(0)
-        .timeout_global(Some(REMOTE_REQUEST_TIMEOUT))
-        .build()
-        .call()
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let status = response.status().as_u16();
-    if status == 404 {
-        return Ok(None);
-    }
-    if status == 307 {
-        let location = response
-            .headers()
-            .get("location")
-            .and_then(|value| value.to_str().ok())
-            .context("Cover Art Archive returned a redirect without a valid Location header")?;
-        let redirect_url = cover_art_archive_redirect_url(location, release_id)
-            .context("Cover Art Archive returned an untrusted image redirect")?;
-        drop(response);
-        response = musicbrainz_client()
-            .get(&redirect_url)
+    let mut request_url = format!("{COVER_ART_ARCHIVE_API}{release_id}/front");
+    let mut response = None;
+
+    for redirect_count in 0..=2 {
+        let mut current_response = musicbrainz_client()
+            .get(&request_url)
             .header("Accept", "image/avif,image/webp,image/png,image/jpeg")
             .config()
             .https_only(true)
@@ -1408,12 +1389,35 @@ fn fetch_cover_art_archive_image(release_id: &str) -> anyhow::Result<Option<Vec<
             .build()
             .call()
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let status = current_response.status().as_u16();
+
+        if status == 404 {
+            return Ok(None);
+        }
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            if redirect_count == 2 {
+                anyhow::bail!("Cover Art Archive exceeded the redirect limit");
+            }
+            let location = current_response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .context("Cover Art Archive returned a redirect without a valid Location header")?;
+            request_url = cover_art_archive_redirect_url(location, release_id)
+                .context("Cover Art Archive returned an untrusted image redirect")?;
+            continue;
+        }
+        if status != 200 {
+            anyhow::bail!("Cover Art Archive returned HTTP {status}");
+        }
+
+        response = Some(current_response);
+        break;
     }
 
-    let status = response.status().as_u16();
-    if status != 200 {
-        anyhow::bail!("Cover Art Archive returned HTTP {status}");
-    }
+    let Some(mut response) = response else {
+        anyhow::bail!("Cover Art Archive did not return an image");
+    };
 
     let content_type = response
         .headers()
