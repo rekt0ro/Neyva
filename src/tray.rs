@@ -10,7 +10,7 @@ use gtk::gio;
 use ksni::Tray;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
-use ksni::{Category, MenuItem, OfflineReason, ToolTip};
+use ksni::{Category, MenuItem, ToolTip};
 
 use crate::audio::{AudioEngine, PlaybackStatus};
 use crate::config::AppConfig;
@@ -80,19 +80,19 @@ impl Tray for NeyvaTray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = self.sender.send(TrayAction::Raise);
     }
 
-    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+    fn secondary_activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         let _ = self.sender.send(TrayAction::Raise);
     }
 
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         let _ = self.sender.send(TrayAction::WatcherOnline);
     }
 
-    fn watcher_offline(&self, _reason: OfflineReason) -> bool {
+    fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
         let _ = self.sender.send(TrayAction::WatcherOffline);
         true
     }
@@ -108,7 +108,7 @@ impl Tray for NeyvaTray {
                     String::new()
                 },
                 icon_data: self.menu_icon("media-skip-backward-symbolic"),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.sender.send(TrayAction::Previous);
                 }),
                 ..Default::default()
@@ -132,7 +132,7 @@ impl Tray for NeyvaTray {
                 } else {
                     self.menu_icon("media-playback-start-symbolic")
                 },
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.sender.send(TrayAction::PlayPause);
                 }),
                 ..Default::default()
@@ -146,7 +146,7 @@ impl Tray for NeyvaTray {
                     String::new()
                 },
                 icon_data: self.menu_icon("media-skip-forward-symbolic"),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.sender.send(TrayAction::Next);
                 }),
                 ..Default::default()
@@ -160,7 +160,7 @@ impl Tray for NeyvaTray {
                     String::new()
                 },
                 icon_data: self.menu_icon("media-playback-stop-symbolic"),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.sender.send(TrayAction::Stop);
                 }),
                 ..Default::default()
@@ -175,7 +175,7 @@ impl Tray for NeyvaTray {
                     String::new()
                 },
                 icon_data: self.menu_icon("application-exit-symbolic"),
-                activate: Box::new(|tray: &mut Self| {
+                activate: Box::new(|tray: &mut Self, _| {
                     let _ = tray.sender.send(TrayAction::Quit);
                 }),
                 ..Default::default()
@@ -305,7 +305,7 @@ pub fn install(
             tray_retry_at.set(None);
             tray_retry_attempts.set(0);
             if let Some(handle) = tray_handle.borrow_mut().take() {
-                let _ = handle.shutdown();
+                handle.shutdown().wait();
             }
         }
 
@@ -375,7 +375,7 @@ pub fn install(
             source.remove();
         }
         if let Some(handle) = shutdown_tray_handle.borrow_mut().take() {
-            let _ = handle.shutdown();
+            handle.shutdown().wait();
             tracing::info!("Neyva system tray service stopped");
         }
     });

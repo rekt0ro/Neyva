@@ -20,7 +20,7 @@ adw = { package = "libadwaita", version = "0.9.2", features = ["v1_9"] }
 anyhow = "1.0"
 chromaprint-next = "0.1.0"
 libc = "0.2.191"
-ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.4.0", default-features = false, features = ["blocking", "zruntime"] }
 alsa = { version = "0.12.1", optional = true }
 libspa-sys = { version = "0.10.1", optional = true }
 pipewire = { version = "0.10.1", optional = true, features = ["v0_3_50"] }

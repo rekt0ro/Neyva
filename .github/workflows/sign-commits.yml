@@ -12,11 +12,12 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || !github.event.forced || github.event.head_commit.committer.email != 'vultazhh@gmail.com' }}
+  cancel-in-progress: false
 
 jobs:
   sign:
     name: Sign commit
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/release/v')
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -24,22 +25,12 @@ jobs:
       pull-requests: read
     timeout-minutes: 120
     steps:
-      - name: Check CI push token configuration
-        env:
-          CI_PUSH_TOKEN: ${{ secrets.CI }}
-        shell: bash
-        run: |
-          if [[ -z "${CI_PUSH_TOKEN}" ]]; then
-            echo "::warning::Configure the fine-grained CI secret to trigger pull request checks automatically after signing."
-          fi
-
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          token: ${{ secrets.CI || github.token }}
           ref: ${{ github.sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Sign, push and verify commit
         id: sign
@@ -51,6 +42,8 @@ jobs:
           PUSH_FORCED: ${{ github.event.forced }}
           PUSH_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ secrets.CI || github.token }}
+          GNUPGHOME: ${{ runner.temp }}/neyva-gpg
         run: |
           set -euo pipefail
           umask 077
@@ -92,12 +85,13 @@ jobs:
           api_response="$RUNNER_TEMP/github-commit.json"
 
           cleanup() {
+            gpgconf --homedir "$GNUPGHOME" --kill gpg-agent >/dev/null 2>&1 || true
             rm -f -- "$passphrase_file" "$gpg_wrapper" "$api_response"
-            gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+            rm -rf -- "$GNUPGHOME"
           }
           trap cleanup EXIT
 
-          install -d -m 700 "$HOME/.gnupg"
+          install -d -m 700 "$GNUPGHOME"
           if ! printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import >/dev/null 2>&1; then
             echo "::error::The configured GPG signing key could not be imported."
             exit 1
@@ -173,7 +167,13 @@ jobs:
                 exit 1
               fi
 
+              auth="$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)"
+              export GIT_CONFIG_COUNT=1
+              export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+              export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
               git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
+              unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+              unset auth
               did_sign=true
             fi
           fi
@@ -196,90 +196,3 @@ jobs:
           fi
 
           echo "GitHub reports Verified for signed commit $signed_sha."
-
-          has_open_pr="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f "head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq 'length > 0')"
-          signed_tree="$(jq -r '.commit.tree.sha // ""' "$api_response")"
-          signature_only_push=false
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$PUSH_FORCED" == "true" && "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]]; then
-            before_tree="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${PUSH_BEFORE}" --jq '.commit.tree.sha' 2>/dev/null || true)"
-            if [[ -n "$before_tree" && "$before_tree" == "$signed_tree" ]]; then
-              signature_only_push=true
-            fi
-          fi
-
-          main_pr_ci_reused=false
-          if [[ "$branch_ref" == "refs/heads/main" ]]; then
-            associated_prs="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}/pulls" 2>/dev/null || true)"
-            merged_pr="$(jq -c --arg repository "$GITHUB_REPOSITORY" --arg commit "$signed_sha" '[.[] | select(.merged_at != null and .merge_commit_sha == $commit and .base.ref == "main" and .head.repo.full_name == $repository)] | sort_by(.merged_at) | last // empty' <<< "$associated_prs" 2>/dev/null || true)"
-            if [[ -n "$merged_pr" ]]; then
-              pr_number="$(jq -r '.number // ""' <<< "$merged_pr")"
-              pr_head_sha="$(jq -r '.head.sha // ""' <<< "$merged_pr")"
-              pr_has_workflow_changes=true
-              if pr_changed_files="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/files" --jq '.[].filename' 2>/dev/null)"; then
-                if ! grep -Eq '^\.github/workflows/' <<< "$pr_changed_files"; then
-                  pr_has_workflow_changes=false
-                fi
-              fi
-
-              if [[ "$pr_has_workflow_changes" != "true" && "$pr_head_sha" =~ ^[0-9a-f]{40}$ ]]; then
-                pr_head_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}" 2>/dev/null || true)"
-                pr_head_verified="$(jq -r '.commit.verification.verified == true and .commit.committer.email == "vultazhh@gmail.com"' <<< "$pr_head_commit" 2>/dev/null || true)"
-                pr_head_tree="$(jq -r '.commit.tree.sha // ""' <<< "$pr_head_commit" 2>/dev/null || true)"
-                pr_head_checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${pr_head_sha}/check-runs?per_page=100" 2>/dev/null || true)"
-                pr_ci_check="$(jq -c --arg sha "$pr_head_sha" --arg pr "$pr_number" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha and any(.pull_requests[]?; .number == ($pr | tonumber)))] | sort_by(.started_at // .created_at) | last // empty' <<< "$pr_head_checks" 2>/dev/null || true)"
-                pr_ci_status="$(jq -r '.status // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
-                pr_ci_conclusion="$(jq -r '.conclusion // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
-                pr_ci_target_url="$(jq -r '.details_url // .html_url // ""' <<< "$pr_ci_check" 2>/dev/null || true)"
-
-                if [[ "$pr_head_verified" == "true" &&
-                      "$pr_head_tree" == "$signed_tree" &&
-                      "$pr_ci_status" == "completed" &&
-                      "$pr_ci_conclusion" == "success" &&
-                      "$pr_ci_target_url" == "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/"* ]]; then
-                  main_pr_ci_reused=true
-                  echo "Merged PR #$pr_number already passed its Verify check for the identical verified source tree; reusing its result."
-                else
-                  echo "Merged PR #$pr_number is not eligible for CI reuse; validating main."
-                fi
-              else
-                echo "Merged PR #$pr_number changed workflow definitions or has no valid head SHA; validating main."
-              fi
-            else
-              echo "No merged PR is associated with this main commit; validating main."
-            fi
-          fi
-
-          needs_validation=false
-          if [[ "$signature_only_push" == "true" ]]; then
-            echo "Signature-only force push; the original run validates the unchanged source tree."
-          elif [[ "$branch_ref" == "refs/heads/main" && "$main_pr_ci_reused" == "true" ]]; then
-            echo "The merged PR already validated the identical source tree; skipping duplicate main validation."
-          elif [[ "$branch_ref" == "refs/heads/main" ]]; then
-            needs_validation=true
-          elif [[ "$has_open_pr" != "true" ]]; then
-            if [[ "$did_sign" == "true" ]]; then
-              needs_validation=true
-            else
-              current_tree="$(git rev-parse "${signed_sha}^{tree}")"
-              if parent="$(git rev-parse "${signed_sha}^1" 2>/dev/null)"; then
-                parent_tree="$(git rev-parse "${parent}^{tree}")"
-                if [[ "$current_tree" != "$parent_tree" ]]; then
-                  needs_validation=true
-                fi
-              else
-                needs_validation=true
-              fi
-            fi
-          fi
-
-          echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
-          echo "needs_validation=$needs_validation" >> "$GITHUB_OUTPUT"
-          echo "reused_pr_ci=$main_pr_ci_reused" >> "$GITHUB_OUTPUT"
-          echo "Open PR: $has_open_pr; source validation required: $needs_validation; merged PR CI reused: $main_pr_ci_reused."
-      - name: Verify signed source
-        if: steps.sign.outputs.needs_validation == 'true'
-        id: validate
-        uses: ./
-        with:
-          expected_sha: ${{ steps.sign.outputs.signed_sha }}
-
