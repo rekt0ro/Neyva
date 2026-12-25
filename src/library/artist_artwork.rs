@@ -664,9 +664,6 @@ impl ArtistArtworkLoader {
                 .spawn(move || {
                     let mut completed = 0_usize;
                     while let Ok(request) = requests.recv() {
-                        if !wait_for_artwork_job_slot(&worker_stopping) {
-                            break;
-                        }
                         let (portrait, cacheable) = match load_or_fetch_portrait(
                             &request.name,
                             &request.key,
@@ -749,16 +746,6 @@ impl ArtistArtworkLoader {
             if entry.portrait.is_some() || entry.loaded_at.elapsed() < NEGATIVE_CACHE_TTL {
                 return;
             }
-        } else if let Some(cached) = read_disk_cache(&self.cache_dir, &key) {
-            apply_portrait(picture, cached.as_ref());
-            self.cache.insert(
-                key.clone(),
-                CacheEntry {
-                    portrait: cached,
-                    loaded_at: Instant::now(),
-                },
-            );
-            return;
         }
 
         self.known_requests.insert(key.clone(), request.clone());
@@ -1433,6 +1420,9 @@ fn load_or_fetch_portrait(
         return Ok((cached, true));
     }
     if stopping.load(Ordering::Relaxed) || cancelled.load(Ordering::Relaxed) {
+        return Ok((None, false));
+    }
+    if !wait_for_artwork_job_slot(stopping) || cancelled.load(Ordering::Relaxed) {
         return Ok((None, false));
     }
     let lookup_started = Instant::now();
