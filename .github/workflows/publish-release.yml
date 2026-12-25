@@ -1,7 +1,12 @@
 name: Release
-run-name: Release ${{ inputs.release_branch }}
+run-name: Publish Release
 
 on:
+  pull_request_target:
+    types:
+      - closed
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       release_branch:
@@ -15,12 +20,19 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: publish-release-${{ inputs.release_branch }}
+  group: publish-release-${{ inputs.release_branch || github.event.pull_request.head.ref || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   publish:
     name: Publish
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request_target' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'release/v'))
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -28,7 +40,9 @@ jobs:
         id: release-pr
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          RELEASE_BRANCH: ${{ inputs.release_branch || github.event.pull_request.head.ref }}
         shell: bash
         run: |
           set -euo pipefail
@@ -46,6 +60,10 @@ jobs:
             echo "::error::No merged release PR was found for $RELEASE_BRANCH."
             exit 1
           fi
+          if [[ "$EVENT_NAME" == "pull_request_target" && "$(jq -r '.number // ""' <<< "$release_pr")" != "$EVENT_PR_NUMBER" ]]; then
+            echo "::error::The release PR does not match the merge event."
+            exit 1
+          fi
           release_sha="$(jq -r '.head.sha // ""' <<< "$release_pr")"
           merge_sha="$(jq -r '.merge_commit_sha // ""' <<< "$release_pr")"
           if [[ ! "$release_sha" =~ ^[0-9a-f]{40}$ || ! "$merge_sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -58,7 +76,7 @@ jobs:
       - name: Check out validated release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ steps.release-pr.outputs.release_sha }}
+          ref: ${{ steps.release-pr.outputs.merge_sha }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -66,7 +84,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ inputs.release_branch }}
+          RELEASE_BRANCH: ${{ inputs.release_branch || github.event.pull_request.head.ref }}
           RELEASE_SHA: ${{ steps.release-pr.outputs.release_sha }}
           MERGE_SHA: ${{ steps.release-pr.outputs.merge_sha }}
           HEAD_REPOSITORY: ${{ github.repository }}
@@ -84,7 +102,7 @@ jobs:
             echo "::error::Release branch must use release/vMAJOR.MINOR.PATCH."
             exit 1
           fi
-          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$RELEASE_SHA" ]]; then
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ || ! "$MERGE_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$MERGE_SHA" ]]; then
             echo "::error::Could not resolve the exact signed release source and merge commit."
             exit 1
           fi
@@ -134,16 +152,26 @@ jobs:
               exit 1
             fi
           done
-          release_tree="$(git rev-parse "${RELEASE_SHA}^{tree}")"
+          release_tree="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${RELEASE_SHA}" --jq '.tree.sha')"
           merge_tree="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${MERGE_SHA}" --jq '.tree.sha')"
           if [[ "$release_tree" != "$merge_tree" ]]; then
             echo "::error::The merged tree differs from the CI-validated release tree. No tag was created."
             exit 1
           fi
           tag="v${version}"
-          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" >/dev/null 2>&1; then
-            echo "::error::Tag ${tag} already exists."
-            exit 1
+          if existing_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" 2>/dev/null)"; then
+            existing_type="$(jq -r '.object.type // ""' <<< "$existing_ref")"
+            existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_ref")"
+            if [[ "$existing_type" == "tag" ]]; then
+              existing_tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${existing_sha}")"
+              existing_type="$(jq -r '.object.type // ""' <<< "$existing_tag")"
+              existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_tag")"
+            fi
+            if [[ "$existing_type" != "commit" || "$existing_sha" != "$MERGE_SHA" ]]; then
+              echo "::error::Tag ${tag} already exists but does not point to the validated release commit."
+              exit 1
+            fi
+            echo "Existing tag ${tag} already points to the validated merge commit; continuing recovery."
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "merge_sha=${MERGE_SHA}" >> "$GITHUB_OUTPUT"
@@ -156,21 +184,67 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-            -f "ref=refs/tags/${RELEASE_TAG}" \
-            -f "sha=${MERGE_SHA}"
+          if existing_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" 2>/dev/null)"; then
+            existing_type="$(jq -r '.object.type // ""' <<< "$existing_ref")"
+            existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_ref")"
+            if [[ "$existing_type" == "tag" ]]; then
+              existing_tag="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${existing_sha}")"
+              existing_type="$(jq -r '.object.type // ""' <<< "$existing_tag")"
+              existing_sha="$(jq -r '.object.sha // ""' <<< "$existing_tag")"
+            fi
+            if [[ "$existing_type" != "commit" || "$existing_sha" != "$MERGE_SHA" ]]; then
+              echo "::error::Refusing to overwrite tag ${RELEASE_TAG}; it points to a different object."
+              exit 1
+            fi
+            echo "Tag ${RELEASE_TAG} already points to the validated merge commit."
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f "ref=refs/tags/${RELEASE_TAG}" \
+              -f "sha=${MERGE_SHA}"
+          fi
 
-      - name: Dispatch tag-based release workflow
+      - name: Dispatch and verify release build
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
+          dispatch_started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "release_tag=$RELEASE_TAG"
+
+          expected_title="Build and Release $RELEASE_TAG"
+          build_run_id=""
+          for _ in {1..30}; do
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/release.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
+            build_run_id="$(jq -r --arg title "$expected_title" --arg started "$dispatch_started_at" '
+              .workflow_runs
+              | map(select(.display_title == $title and .created_at >= $started))
+              | sort_by(.created_at)
+              | last
+              | .id // empty
+            ' <<< "$runs")"
+            if [[ -n "$build_run_id" ]]; then
+              break
+            fi
+            sleep 2
+          done
+          if [[ -z "$build_run_id" ]]; then
+            echo "::error::The Build and Release workflow was not created after dispatch."
+            exit 1
+          fi
+
+          build_run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$build_run_id")"
+          build_status="$(jq -r '.status // ""' <<< "$build_run")"
+          build_conclusion="$(jq -r '.conclusion // ""' <<< "$build_run")"
+          if [[ "$build_status" == "completed" && "$build_conclusion" != "success" ]]; then
+            echo "::error::The Build and Release workflow failed immediately after dispatch."
+            exit 1
+          fi
+          build_url="$(jq -r '.html_url // ""' <<< "$build_run")"
           {
-            echo "## Release build dispatched"
+            echo "## Release build started"
             echo
-            echo "- Tag: \`${RELEASE_TAG}\`"
-            echo "- Workflow: [Build and Release](https://github.com/${GITHUB_REPOSITORY}/actions/workflows/release.yml)"
+            echo "- Tag: $RELEASE_TAG"
+            echo "- Build: $build_url"
           } >> "$GITHUB_STEP_SUMMARY"
