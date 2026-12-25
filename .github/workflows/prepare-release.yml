@@ -153,7 +153,7 @@ jobs:
           git push --set-upstream origin "$RELEASE_BRANCH"
           echo "unsigned_sha=${unsigned_sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch commit signing and source validation
+      - name: Dispatch trusted commit signing
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
@@ -161,18 +161,28 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh workflow run sign-commits.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+          dispatch_started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          gh workflow run sign-pr-commits.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f "target_branch=$RELEASE_BRANCH" \
+            -f "target_sha=$UNSIGNED_SHA"
+          expected_title="Sign $RELEASE_BRANCH @ $UNSIGNED_SHA"
           sign_run_id=""
           for attempt in {1..30}; do
-            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign-commits.yml/runs?branch=${RELEASE_BRANCH}&event=workflow_dispatch&per_page=20")"
-            sign_run_id="$(jq -r --arg sha "$UNSIGNED_SHA" '.workflow_runs | map(select(.head_sha == $sha)) | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign-pr-commits.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
+            sign_run_id="$(jq -r --arg title "$expected_title" --arg started "$dispatch_started_at" '
+              .workflow_runs
+              | map(select(.display_title == $title and .created_at >= $started))
+              | sort_by(.created_at)
+              | last
+              | .id // empty
+            ' <<< "$runs")"
             if [[ -n "$sign_run_id" ]]; then
               break
             fi
             sleep 2
           done
           if [[ -z "$sign_run_id" ]]; then
-            echo "::error::The Sign workflow run could not be located."
+            echo "::error::The trusted Sign workflow run could not be located."
             exit 1
           fi
           gh run watch "$sign_run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
