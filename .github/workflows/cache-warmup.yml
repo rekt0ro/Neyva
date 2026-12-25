@@ -8,7 +8,7 @@ on:
       - Cargo.toml
       - Cargo.lock
       - rust-toolchain.toml
-      - .github/actions/verify/action.yml
+      - action.yml
       - .github/workflows/ci-security.yml
       - .github/workflows/cache-warmup.yml
       - .github/workflows/release.yml
