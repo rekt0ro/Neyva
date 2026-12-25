@@ -56,4 +56,4 @@ jobs:
         run: |
           set -euo pipefail
           toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
-          cargo "+$toolchain" audit --locked
+          cargo "+$toolchain" audit
