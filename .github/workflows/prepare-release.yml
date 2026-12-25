@@ -166,7 +166,7 @@ jobs:
             -f "target_sha=$UNSIGNED_SHA"
           expected_title="Sign $RELEASE_BRANCH @ $UNSIGNED_SHA"
           sign_run_id=""
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
             sign_run_id="$(jq -r --arg title "$expected_title" --arg started "$dispatch_started_at" '
               .workflow_runs
@@ -213,35 +213,36 @@ jobs:
         run: |
           set -euo pipefail
           dispatch_started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          gh workflow run ci-security.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH" -f "expected_sha=$SIGNED_SHA"
-          gh workflow run cargo-audit.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
-          gh workflow run dependency-review.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH" -f "base_ref=main" -f "head_ref=$RELEASE_BRANCH"
+          gh workflow run ci-security.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH" \
+            -f "expected_sha=$SIGNED_SHA" \
+            -f "base_ref=main" \
+            -f "head_ref=$RELEASE_BRANCH"
 
           ci_run_id=""
-          audit_run_id=""
-          deps_run_id=""
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${SIGNED_SHA}&event=workflow_dispatch&per_page=100")"
-            ci_run_id="$(jq -r --arg sha "$SIGNED_SHA" --arg started "$dispatch_started_at" '[.workflow_runs[]? | select(.path == ".github/workflows/ci-security.yml" and .head_sha == $sha and .created_at >= $started)] | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
-            audit_run_id="$(jq -r --arg sha "$SIGNED_SHA" --arg started "$dispatch_started_at" '[.workflow_runs[]? | select(.path == ".github/workflows/cargo-audit.yml" and .head_sha == $sha and .created_at >= $started)] | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
-            deps_run_id="$(jq -r --arg sha "$SIGNED_SHA" --arg started "$dispatch_started_at" '[.workflow_runs[]? | select(.path == ".github/workflows/dependency-review.yml" and .head_sha == $sha and .created_at >= $started)] | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
-            if [[ -n "$ci_run_id" && -n "$audit_run_id" && -n "$deps_run_id" ]]; then
+            ci_run_id="$(jq -r --arg sha "$SIGNED_SHA" --arg started "$dispatch_started_at" '
+              .workflow_runs
+              | map(select(.path == ".github/workflows/ci-security.yml" and .head_sha == $sha and .created_at >= $started))
+              | sort_by(.created_at)
+              | last
+              | .id // empty
+            ' <<< "$runs")"
+            if [[ -n "$ci_run_id" ]]; then
               break
-            fi
-            if [[ "$attempt" -eq 30 ]]; then
-              echo "::error::One or more release validation runs could not be located."
-              exit 1
             fi
             sleep 2
           done
+          if [[ -z "$ci_run_id" ]]; then
+            echo "::error::The release validation run could not be located."
+            exit 1
+          fi
 
           for attempt in {1..180}; do
-            ci_jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/jobs?per_page=100")"
-            audit_jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${audit_run_id}/jobs?per_page=100")"
-            deps_jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${deps_run_id}/jobs?per_page=100")"
-            verify_job="$(jq -c '[.jobs[]? | select(.name == "Verify")] | last // empty' <<< "$ci_jobs")"
-            audit_job="$(jq -c '[.jobs[]? | select(.name == "Audit")] | last // empty' <<< "$audit_jobs")"
-            deps_job="$(jq -c '[.jobs[]? | select(.name == "Deps")] | last // empty' <<< "$deps_jobs")"
+            jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ci_run_id}/jobs?per_page=100")"
+            verify_job="$(jq -c '[.jobs[]? | select(.name == "Verify")] | last // empty' <<< "$jobs")"
+            audit_job="$(jq -c '[.jobs[]? | select(.name == "Audit")] | last // empty' <<< "$jobs")"
+            deps_job="$(jq -c '[.jobs[]? | select(.name == "Deps")] | last // empty' <<< "$jobs")"
             all_found=true
             all_completed=true
             all_success=true

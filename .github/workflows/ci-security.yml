@@ -1,5 +1,5 @@
-name: CI
-run-name: CI ${{ github.event_name }} ${{ inputs.expected_sha || github.event.pull_request.head.sha || github.sha }}
+name: CI & Security
+run-name: CI & Security ${{ github.event_name }} ${{ inputs.expected_sha || github.event.pull_request.head.sha || github.sha }}
 
 on:
   pull_request:
@@ -13,10 +13,20 @@ on:
   push:
     branches:
       - main
+  schedule:
+    - cron: "41 6 * * 1"
   workflow_dispatch:
     inputs:
       expected_sha:
         description: Exact source commit to validate
+        required: true
+        type: string
+      base_ref:
+        description: Base ref for dependency comparison
+        required: true
+        type: string
+      head_ref:
+        description: Head ref for dependency comparison
         required: true
         type: string
 
@@ -58,3 +68,79 @@ jobs:
         uses: ./
         with:
           expected_sha: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+
+      - name: Verify main commit signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != "push" || "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "Main signature verification does not apply to this event."
+            exit 0
+          fi
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${EXPECTED_SHA}")"
+          verified="$(jq -r '.commit.verification.verified // false' <<< "$commit")"
+          if [[ "$verified" != "true" ]]; then
+            echo "::error::GitHub did not verify main commit ${EXPECTED_SHA}."
+            exit 1
+          fi
+          echo "GitHub verified main commit ${EXPECTED_SHA}."
+
+  audit:
+    name: Audit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          rustc "+$toolchain" --version
+          cargo "+$toolchain" --version
+
+      - name: Install cargo-audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
+          cargo "+$toolchain" install cargo-audit --version 0.23.0 --locked
+
+      - name: Audit Cargo.lock against RustSec advisories
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
+          cargo "+$toolchain" audit
+
+  deps:
+    name: Deps
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check dependency changes
+        if: github.event_name != 'schedule'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
+        with:
+          fail-on-severity: moderate
+          vulnerability-check: true
+          license-check: false
+          show-patched-versions: true
+          base-ref: ${{ inputs.base_ref || github.event.pull_request.base.sha || github.event.before || github.sha }}
+          head-ref: ${{ inputs.head_ref || github.event.pull_request.head.sha || github.sha }}
+      - name: Explain scheduled dependency review
+        if: github.event_name == 'schedule'
+        run: echo "Dependency diff review runs on pull requests, pushes, and release candidates; scheduled advisory scanning is handled by Audit."
