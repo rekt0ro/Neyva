@@ -153,7 +153,7 @@ jobs:
           git push --set-upstream origin "$RELEASE_BRANCH"
           echo "unsigned_sha=${unsigned_sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch commit signing
+      - name: Dispatch release signing
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
@@ -162,13 +162,13 @@ jobs:
         run: |
           set -euo pipefail
           dispatch_started_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          gh workflow run sign-pr-commits.yml --repo "$GITHUB_REPOSITORY" --ref main \
+          gh workflow run sign.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f "target_branch=$RELEASE_BRANCH" \
             -f "target_sha=$UNSIGNED_SHA"
           expected_title="Sign $RELEASE_BRANCH @ $UNSIGNED_SHA"
           sign_run_id=""
           for attempt in {1..30}; do
-            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign-pr-commits.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/sign.yml/runs?branch=main&event=workflow_dispatch&per_page=30")"
             sign_run_id="$(jq -r --arg title "$expected_title" --arg started "$dispatch_started_at" '
               .workflow_runs
               | map(select(.display_title == $title and .created_at >= $started))

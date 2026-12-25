@@ -1,26 +1,18 @@
 name: Sign
-run-name: Sign ${{ github.event.pull_request.head.ref || inputs.target_branch || github.ref_name }} @ ${{ github.event.pull_request.head.sha || inputs.target_sha || github.sha }}
+run-name: Sign ${{ inputs.target_branch || github.ref_name }} @ ${{ inputs.target_sha || github.sha }}
 
 on:
   push:
     branches:
       - main
-  pull_request_target:
-    types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       target_branch:
-        description: Release branch to sign
+        description: Release branch to append a signed attestation to
         required: true
         type: string
       target_sha:
-        description: Exact commit SHA to sign
+        description: Exact release branch head to attest
         required: true
         type: string
 
@@ -28,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: sign-${{ github.event.pull_request.number || inputs.target_branch || github.ref_name }}
+  group: sign-${{ inputs.target_branch || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -53,39 +45,29 @@ jobs:
           fi
           echo "GitHub verified main commit ${EXPECTED_SHA}."
 
-  sign:
-    name: Sign commit
-    if: >-
-      (github.event_name == 'pull_request_target' &&
-       github.event.pull_request.base.ref == 'main' &&
-       github.event.pull_request.head.repo.full_name == github.repository) ||
-      (github.event_name == 'workflow_dispatch' &&
-       github.ref == 'refs/heads/main')
+  sign-release:
+    name: Sign release candidate
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: write
-      checks: read
-      pull-requests: read
     steps:
-      - name: Check out target commit without persisted credentials
+      - name: Check out exact release candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.target_sha }}
+          ref: ${{ inputs.target_sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Sign and verify the exact target commit
+      - name: Add and verify signed release attestation
         id: sign
         shell: bash
         env:
           GPG_SIGNING_SUBKEY: ${{ secrets.GPG_SIGNING_SUBKEY }}
           GPG_SIGNING_PASSPHRASE: ${{ secrets.GPG_SIGNING_PASSPHRASE }}
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || inputs.target_sha }}
-          TARGET_BRANCH: ${{ github.event.pull_request.head.ref || inputs.target_branch }}
-          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref || '' }}
-          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || '' }}
+          EXPECTED_SHA: ${{ inputs.target_sha }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
           EXPECTED_SIGNER_EMAIL: vultazhh@gmail.com
           GH_TOKEN: ${{ github.token }}
           PUSH_TOKEN: ${{ github.token }}
@@ -97,35 +79,14 @@ jobs:
           set -euo pipefail
           umask 077
 
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request_target" ]]; then
-            if [[ "$BASE_BRANCH" != "main" || "$HEAD_REPOSITORY" != "$GITHUB_REPOSITORY" || -z "$PR_NUMBER" ]]; then
-              echo "::error::Only same-repository pull requests targeting main can be signed."
-              exit 1
-            fi
-            pull_request="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
-            if [[ "$(jq -r '.state // ""' <<< "$pull_request")" != "open" ||
-                  "$(jq -r '.base.ref // ""' <<< "$pull_request")" != "main" ||
-                  "$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")" != "$GITHUB_REPOSITORY" ||
-                  "$(jq -r '.head.ref // ""' <<< "$pull_request")" != "$TARGET_BRANCH" ]]; then
-              echo "::error::The pull request is not an open same-repository request targeting main."
-              exit 1
-            fi
-            current_head_sha="$(jq -r '.head.sha // ""' <<< "$pull_request")"
-            if [[ "$current_head_sha" != "$EXPECTED_SHA" ]]; then
-              echo "::notice::Skipping a superseded signing event for $EXPECTED_SHA; the current head is $current_head_sha."
-              exit 0
-            fi
-          else
-            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-              echo "::error::Release signing must be dispatched from main."
-              exit 1
-            fi
-            if [[ ! "$TARGET_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-              echo "::error::Only release/vMAJOR.MINOR.PATCH branches can be signed manually."
-              exit 1
-            fi
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Release signing must be dispatched from main."
+            exit 1
           fi
-
+          if [[ ! "$TARGET_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Only release/vMAJOR.MINOR.PATCH branches can be signed."
+            exit 1
+          fi
           if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::The target commit SHA is invalid."
             exit 1
@@ -142,7 +103,7 @@ jobs:
           target_ref="refs/heads/${TARGET_BRANCH}"
           remote_sha="$(git ls-remote --heads origin "$target_ref" | awk 'NR == 1 {print $1}')"
           if [[ "$remote_sha" != "$EXPECTED_SHA" ]]; then
-            echo "::error::The target branch moved before signing; a fresh event is required."
+            echo "::error::The target branch moved before signing."
             exit 1
           fi
 
@@ -165,6 +126,7 @@ jobs:
             echo "::error::The configured GPG signing key could not be imported."
             exit 1
           fi
+          unset GPG_SIGNING_SUBKEY GPG_SIGNING_PASSPHRASE
 
           secret_fingerprints="$(
             gpg --batch --homedir "$GNUPGHOME" --with-colons --list-secret-keys --fingerprint --fingerprint "$primary_fingerprint" |
@@ -176,7 +138,7 @@ jobs:
             exit 1
           fi
 
-          printf '%s:6:\n' "$primary_fingerprint" | gpg --batch --homedir "$GNUPGHOME" --import-ownertrust >/dev/null 2>&1
+          printf '%s:6:\\n' "$primary_fingerprint" | gpg --batch --homedir "$GNUPGHOME" --import-ownertrust >/dev/null 2>&1
           gpg --batch --homedir "$GNUPGHOME" --check-trustdb >/dev/null 2>&1
           printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$PASSPHRASE_FILE"
           chmod 600 "$PASSPHRASE_FILE"
@@ -186,6 +148,7 @@ jobs:
           EOF
           chmod 700 "$GPG_WRAPPER"
 
+          git config --local core.hooksPath /dev/null
           git config --local user.name "rekt0ro"
           git config --local user.email "$EXPECTED_SIGNER_EMAIL"
           git config --local user.signingkey "${signing_subkey}!"
@@ -204,29 +167,26 @@ jobs:
 
           signed_sha="$EXPECTED_SHA"
           if [[ "$already_signed" != true ]]; then
-            author_name="$(git show -s --format=%an "$EXPECTED_SHA")"
-            author_email="$(git show -s --format=%ae "$EXPECTED_SHA")"
-            author_date="$(git show -s --format=%aI "$EXPECTED_SHA")"
-            git commit --amend --no-edit -S >/dev/null
+            git commit --allow-empty -S -m "chore(release): add signed attestation"
             signed_sha="$(git rev-parse HEAD)"
 
             if [[ "$(git rev-parse "${signed_sha}^{tree}")" != "$(git rev-parse "${EXPECTED_SHA}^{tree}")" ||
-                  "$(git show -s --format=%P "$signed_sha")" != "$(git show -s --format=%P "$EXPECTED_SHA")" ]]; then
-              echo "::error::Signing changed the target commit tree or parents."
-              exit 1
-            fi
-
-            if [[ "$(git show -s --format=%an "$signed_sha")" != "$author_name" ||
-                  "$(git show -s --format=%ae "$signed_sha")" != "$author_email" ||
-                  "$(git show -s --format=%aI "$signed_sha")" != "$author_date" ]]; then
-              echo "::error::Signing changed the original commit author metadata."
+                  "$(git show -s --format=%P "$signed_sha")" != "$EXPECTED_SHA" ||
+                  "$(git show -s --format=%ce "$signed_sha")" != "$EXPECTED_SIGNER_EMAIL" ]]; then
+              echo "::error::The signed attestation changed the target tree, parent, or signer identity."
               exit 1
             fi
 
             if ! verification="$(git verify-commit --raw "$signed_sha" 2>&1)" ||
                ! grep -Fq "[GNUPG:] VALIDSIG $signing_subkey " <<< "$verification" ||
                ! grep -Fq "[GNUPG:] TRUST_ULTIMATE" <<< "$verification"; then
-              echo "::error::The signed commit failed local GPG verification."
+              echo "::error::The signed attestation failed local GPG verification."
+              exit 1
+            fi
+
+            remote_sha="$(git ls-remote --heads origin "$target_ref" | awk 'NR == 1 {print $1}')"
+            if [[ "$remote_sha" != "$EXPECTED_SHA" ]]; then
+              echo "::error::The target branch moved while signing; no push was attempted."
               exit 1
             fi
 
@@ -234,7 +194,7 @@ jobs:
             export GIT_CONFIG_COUNT=1
             export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
             export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-            git push --force-with-lease="${target_ref}:${EXPECTED_SHA}" origin "HEAD:${target_ref}"
+            git push origin "HEAD:$target_ref"
             unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
             unset auth
           fi
@@ -255,9 +215,14 @@ jobs:
           done
 
           if [[ "$github_verified" != "true" || "$github_committer" != "$EXPECTED_SIGNER_EMAIL" ]]; then
-            echo "::error::GitHub did not verify the expected signing identity (reason: $github_reason)."
+            echo "::error::GitHub did not verify the release attestation identity (reason: $github_reason)."
             exit 1
           fi
 
-          echo "GitHub verified target commit $signed_sha."
+          remote_sha="$(git ls-remote --heads origin "$target_ref" | awk 'NR == 1 {print $1}')"
+          if [[ "$remote_sha" != "$signed_sha" ]]; then
+            echo "::error::The release branch no longer points to the verified attestation."
+            exit 1
+          fi
 
+          echo "GitHub verified release attestation commit $signed_sha."
