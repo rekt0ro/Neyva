@@ -1,5 +1,5 @@
 name: Sign
-run-name: Sign ${{ inputs.target_branch || github.ref_name }} @ ${{ inputs.target_sha || github.sha }}
+run-name: Sign Release
 
 on:
   workflow_dispatch:

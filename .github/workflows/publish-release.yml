@@ -1,5 +1,5 @@
 name: Release
-run-name: Release ${{ inputs.release_branch || github.event.pull_request.head.ref || 'automatic' }}
+run-name: Publish Release
 
 on:
   pull_request_target:

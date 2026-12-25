@@ -1,5 +1,5 @@
 name: CI & Security
-run-name: CI & Security ${{ github.event_name }} ${{ inputs.expected_sha || github.event.pull_request.head.sha || github.sha }}
+run-name: CI & Security
 
 on:
   pull_request:
