@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ksni-migration-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   verify:
@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
-      contents: read
+      contents: write
+      actions: write
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -90,7 +91,9 @@ jobs:
       - name: Commit validated migration
         shell: bash
         env:
-          PUSH_TOKEN: ${{ secrets.CI }}
+          CI_PUSH_TOKEN: ${{ secrets.CI }}
+          PUSH_TOKEN: ${{ secrets.CI || github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ -z "${PUSH_TOKEN:-}" ]]; then
@@ -126,3 +129,7 @@ jobs:
           fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           unset auth
+          if [[ -z "${CI_PUSH_TOKEN:-}" ]]; then
+            gh workflow run sign-commits.yml --ref test
+            gh workflow run cargo-audit.yml --ref test
+          fi

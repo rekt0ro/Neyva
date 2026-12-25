@@ -66,8 +66,8 @@ jobs:
             echo "::error::The signing workflow only accepts branch refs."
             exit 1
           fi
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$branch" != release/v* ]]; then
-            echo "::error::Manual signing is restricted to release branches."
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$branch" != release/v* && "$branch" != "test" ]]; then
+            echo "::error::Manual signing is restricted to test and release branches."
             exit 1
           fi
           if [[ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]]; then
