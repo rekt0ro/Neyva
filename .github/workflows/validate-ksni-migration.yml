@@ -1,0 +1,88 @@
+name: Validate ksni migration
+
+on:
+  push:
+    branches:
+      - test
+    paths:
+      - .github/workflows/validate-ksni-migration.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ksni-migration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Validate ksni 0.4 migration
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Apply migration candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest_path = Path("Cargo.toml")
+          manifest = manifest_path.read_text()
+          old_dependency = 'ksni = { version = "0.3.7", default-features = false, features = ["async-io", "blocking"] }'
+          new_dependency = 'ksni = { version = "0.4.0", default-features = false, features = ["blocking", "zruntime"] }'
+          if manifest.count(old_dependency) != 1:
+              raise SystemExit("Expected exactly one current ksni dependency declaration.")
+          manifest_path.write_text(manifest.replace(old_dependency, new_dependency, 1))
+
+          tray_path = Path("src/tray.rs")
+          tray = tray_path.read_text()
+          replacements = [
+              ('use ksni::{Category, MenuItem, OfflineReason, ToolTip};', 'use ksni::{Category, MenuItem, ToolTip};'),
+              ('fn activate(&mut self, _x: i32, _y: i32) {', 'fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {'),
+              ('fn secondary_activate(&mut self, _x: i32, _y: i32) {', 'fn secondary_activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {'),
+              ('fn watcher_online(&self) {', 'fn tray_available(&self) {'),
+              ('fn watcher_offline(&self, _reason: OfflineReason) -> bool {', 'fn tray_unavailable(&self, _reason: ksni::Error) -> bool {'),
+              ('|tray: &mut Self| {', '|tray: &mut Self, _| {'),
+              ('let _ = handle.shutdown();', 'handle.shutdown().wait();'),
+          ]
+          for old, new in replacements:
+              expected = 5 if old == '|tray: &mut Self| {' else 2 if old == 'let _ = handle.shutdown();' else 1
+              count = tray.count(old)
+              if count != expected:
+                  raise SystemExit(f"Expected {expected} occurrence(s) of {old!r}, found {count}.")
+              tray = tray.replace(old, new)
+          tray_path.write_text(tray)
+          PY
+
+      - name: Install pinned Rust toolchain and regenerate Cargo.lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          rust_toolchain="$(awk -F '"' '/^[[:space:]]*channel[[:space:]]*=/ { print $2; exit }' rust-toolchain.toml)"
+          test -n "$rust_toolchain"
+          rustup toolchain install "$rust_toolchain" --profile minimal --component rustfmt --component clippy
+          rustup default "$rust_toolchain"
+          cargo update --package ksni --precise 0.4.0
+          rustfmt --edition 2024 --check src/tray.rs
+
+      - name: Verify source
+        uses: ./
+        with:
+          expected_sha: ${{ github.sha }}
+
+      - name: Upload generated lockfile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ksni-040-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 1
