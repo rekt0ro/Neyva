@@ -153,7 +153,7 @@ jobs:
           git push --set-upstream origin "$RELEASE_BRANCH"
           echo "unsigned_sha=${unsigned_sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch trusted commit signing and source validation
+      - name: Dispatch trusted commit signing
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.version.outputs.branch }}

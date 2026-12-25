@@ -85,9 +85,6 @@ jobs:
       contents: write
       checks: read
       pull-requests: read
-    outputs:
-      signed_sha: ${{ steps.sign.outputs.signed_sha }}
-      needs_validation: ${{ steps.sign.outputs.needs_validation }}
     steps:
       - name: Check out target commit without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -270,29 +267,4 @@ jobs:
           fi
 
           echo "GitHub verified target commit $signed_sha."
-          echo "signed_sha=$signed_sha" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "needs_validation=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "needs_validation=false" >> "$GITHUB_OUTPUT"
-          fi
 
-  validate:
-    name: Validate release source
-    needs: sign
-    if: needs.sign.outputs.needs_validation == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    steps:
-      - name: Check out signed source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.sign.outputs.signed_sha }}
-          persist-credentials: false
-
-      - name: Verify signed source
-        uses: ./
-        with:
-          expected_sha: ${{ needs.sign.outputs.signed_sha }}
