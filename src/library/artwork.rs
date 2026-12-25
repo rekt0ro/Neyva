@@ -1298,6 +1298,71 @@ fn is_musicbrainz_id(value: &str) -> bool {
         })
 }
 
+fn cover_art_archive_redirect_url(location: &str, release_id: &str) -> Option<String> {
+    let location = location.trim();
+    let (scheme, remainder) = location.split_once("://")?;
+    let is_https = scheme.eq_ignore_ascii_case("https");
+    let is_http = scheme.eq_ignore_ascii_case("http");
+    if (!is_https && !is_http) || remainder.contains('\\') {
+        return None;
+    }
+
+    let authority_end = remainder.find(['/', '?', '#']).unwrap_or(remainder.len());
+    let authority = &remainder[..authority_end];
+    let path = &remainder[authority_end..];
+    if authority.is_empty()
+        || !path.starts_with('/')
+        || path.contains(['?', '#', '\\'])
+        || authority.contains('@')
+        || authority.bytes().any(|byte| byte.is_ascii_whitespace())
+    {
+        return None;
+    }
+
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port))
+            if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            (host, Some(port))
+        }
+        Some(_) => return None,
+        None => (authority, None),
+    };
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    let allowed_host = host == "archive.org"
+        || host == "s3.us.archive.org"
+        || host.strip_suffix(".us.archive.org").is_some_and(|prefix| {
+            prefix
+                .strip_prefix("ia")
+                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        });
+    if !allowed_host {
+        return None;
+    }
+
+    let allowed_port = matches!(
+        (is_https, port),
+        (_, None) | (true, Some("443")) | (false, Some("80"))
+    );
+    if !allowed_port {
+        return None;
+    }
+
+    let release_prefix = format!("mbid-{release_id}/");
+    let allowed_path = [
+        format!("/download/{release_prefix}"),
+        format!("/8/items/{release_prefix}"),
+        format!("/{release_prefix}"),
+    ];
+    if !allowed_path.iter().any(|prefix| path.starts_with(prefix))
+        || path.split('/').any(|segment| matches!(segment, "." | ".."))
+    {
+        return None;
+    }
+
+    Some(format!("https://{host}{path}"))
+}
+
 fn fetch_cover_art_archive_image(release_id: &str) -> anyhow::Result<Option<Vec<u8>>> {
     if !is_musicbrainz_id(release_id) {
         anyhow::bail!("MusicBrainz returned an invalid release ID");
@@ -1307,12 +1372,38 @@ fn fetch_cover_art_archive_image(release_id: &str) -> anyhow::Result<Option<Vec<
     let mut response = musicbrainz_client()
         .get(&url)
         .header("Accept", "image/avif,image/webp,image/png,image/jpeg")
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(REMOTE_REQUEST_TIMEOUT))
+        .build()
         .call()
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let status = response.status().as_u16();
     if status == 404 {
         return Ok(None);
     }
+    if status == 307 {
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|value| value.to_str().ok())
+            .context("Cover Art Archive returned a redirect without a valid Location header")?;
+        let redirect_url = cover_art_archive_redirect_url(location, release_id)
+            .context("Cover Art Archive returned an untrusted image redirect")?;
+        drop(response);
+        response = musicbrainz_client()
+            .get(&redirect_url)
+            .header("Accept", "image/avif,image/webp,image/png,image/jpeg")
+            .config()
+            .https_only(true)
+            .max_redirects(0)
+            .timeout_global(Some(REMOTE_REQUEST_TIMEOUT))
+            .build()
+            .call()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    }
+
+    let status = response.status().as_u16();
     if status != 200 {
         anyhow::bail!("Cover Art Archive returned HTTP {status}");
     }
@@ -1964,6 +2055,60 @@ mod tests {
         select_musicbrainz_release_id, stable_path_hash, stable_string_hash, write_remote_cache,
     };
     use crate::database::ScannedTrack;
+
+    #[test]
+    fn cover_art_archive_redirects_are_limited_to_expected_archive_paths_and_hosts() {
+        let release_id = "76df3287-6cda-33eb-8e9a-044b5e15ffdd";
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "http://s3.us.archive.org/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            Some("https://s3.us.archive.org/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://ia800303.us.archive.org/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            Some("https://ia800303.us.archive.org/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            Some("https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg".to_owned())
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://archive.org.attacker.invalid/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            None
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://archive.org/download/mbid-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/cover.jpg",
+                release_id
+            ),
+            None
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://archive.org.attacker.invalid/8/items/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/cover.jpg",
+                release_id
+            ),
+            None
+        );
+        assert_eq!(
+            super::cover_art_archive_redirect_url(
+                "https://archive.org/download/mbid-76df3287-6cda-33eb-8e9a-044b5e15ffdd/../private",
+                release_id
+            ),
+            None
+        );
+    }
 
     #[test]
     fn rejects_artwork_dimensions_that_exceed_decode_limits() {

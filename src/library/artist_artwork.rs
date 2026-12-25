@@ -1373,6 +1373,7 @@ fn request_image(
     let mut response = match client()
         .get(&request_url)
         .config()
+        .max_redirects(0)
         .timeout_global(Some(timeout))
         .build()
         .call()
