@@ -245,6 +245,6 @@ jobs:
           {
             echo "## Release build started"
             echo
-            echo "- Tag: `$RELEASE_TAG`"
+            echo "- Tag: $RELEASE_TAG"
             echo "- Build: $build_url"
           } >> "$GITHUB_STEP_SUMMARY"
