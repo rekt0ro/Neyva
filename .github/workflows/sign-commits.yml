@@ -18,28 +18,21 @@ jobs:
   sign:
     name: Sign commit
     runs-on: ubuntu-26.04
+    outputs:
+      signed_sha: ${{ steps.sign.outputs.signed_sha }}
+      needs_validation: ${{ steps.sign.outputs.needs_validation }}
     permissions:
       contents: write
       checks: read
       pull-requests: read
     timeout-minutes: 120
     steps:
-      - name: Check CI push token configuration
-        env:
-          CI_PUSH_TOKEN: ${{ secrets.CI }}
-        shell: bash
-        run: |
-          if [[ -z "${CI_PUSH_TOKEN}" ]]; then
-            echo "::warning::Configure the fine-grained CI secret to trigger pull request checks automatically after signing."
-          fi
-
       - name: Check out pushed commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          token: ${{ secrets.CI || github.token }}
           ref: ${{ github.sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Sign, push and verify commit
         id: sign
@@ -51,6 +44,8 @@ jobs:
           PUSH_FORCED: ${{ github.event.forced }}
           PUSH_BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ secrets.CI || github.token }}
+          GNUPGHOME: ${{ runner.temp }}/neyva-gpg
         run: |
           set -euo pipefail
           umask 077
@@ -92,12 +87,13 @@ jobs:
           api_response="$RUNNER_TEMP/github-commit.json"
 
           cleanup() {
+            gpgconf --homedir "$GNUPGHOME" --kill gpg-agent >/dev/null 2>&1 || true
             rm -f -- "$passphrase_file" "$gpg_wrapper" "$api_response"
-            gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+            rm -rf -- "$GNUPGHOME"
           }
           trap cleanup EXIT
 
-          install -d -m 700 "$HOME/.gnupg"
+          install -d -m 700 "$GNUPGHOME"
           if ! printf '%s' "$GPG_SIGNING_SUBKEY" | gpg --batch --import >/dev/null 2>&1; then
             echo "::error::The configured GPG signing key could not be imported."
             exit 1
@@ -173,7 +169,13 @@ jobs:
                 exit 1
               fi
 
+              auth="$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)"
+              export GIT_CONFIG_COUNT=1
+              export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+              export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
               git push --force-with-lease="${branch_ref}:${EXPECTED_SHA}" origin "HEAD:${branch_ref}"
+              unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+              unset auth
               did_sign=true
             fi
           fi
@@ -276,10 +278,24 @@ jobs:
           echo "needs_validation=$needs_validation" >> "$GITHUB_OUTPUT"
           echo "reused_pr_ci=$main_pr_ci_reused" >> "$GITHUB_OUTPUT"
           echo "Open PR: $has_open_pr; source validation required: $needs_validation; merged PR CI reused: $main_pr_ci_reused."
+  
+  validate:
+    name: Verify signed source
+    needs: sign
+    if: needs.sign.outputs.needs_validation == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out signed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.sign.outputs.signed_sha }}
+          persist-credentials: false
+
       - name: Verify signed source
-        if: steps.sign.outputs.needs_validation == 'true'
-        id: validate
         uses: ./
         with:
-          expected_sha: ${{ steps.sign.outputs.signed_sha }}
+          expected_sha: ${{ needs.sign.outputs.signed_sha }}
 
