@@ -83,7 +83,7 @@ jobs:
             echo "::error::Release signing must be dispatched from main."
             exit 1
           fi
-          if [[ ! "$TARGET_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$ ]]; then
+          if [[ ! "$TARGET_BRANCH" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::Only release/vMAJOR.MINOR.PATCH branches can be signed."
             exit 1
           fi
@@ -126,7 +126,7 @@ jobs:
             echo "::error::The configured GPG signing key could not be imported."
             exit 1
           fi
-          unset GPG_SIGNING_SUBKEY GPG_SIGNING_PASSPHRASE
+          unset GPG_SIGNING_SUBKEY
 
           secret_fingerprints="$(
             gpg --batch --homedir "$GNUPGHOME" --with-colons --list-secret-keys --fingerprint --fingerprint "$primary_fingerprint" |
@@ -138,10 +138,11 @@ jobs:
             exit 1
           fi
 
-          printf '%s:6:\\n' "$primary_fingerprint" | gpg --batch --homedir "$GNUPGHOME" --import-ownertrust >/dev/null 2>&1
+          printf '%s:6:\n' "$primary_fingerprint" | gpg --batch --homedir "$GNUPGHOME" --import-ownertrust >/dev/null 2>&1
           gpg --batch --homedir "$GNUPGHOME" --check-trustdb >/dev/null 2>&1
           printf '%s' "$GPG_SIGNING_PASSPHRASE" > "$PASSPHRASE_FILE"
           chmod 600 "$PASSPHRASE_FILE"
+          unset GPG_SIGNING_PASSPHRASE
           cat > "$GPG_WRAPPER" <<'EOF'
           #!/usr/bin/env bash
           exec gpg --batch --yes --pinentry-mode loopback --passphrase-file "$RUNNER_TEMP/neyva-gpg-passphrase" "$@"
