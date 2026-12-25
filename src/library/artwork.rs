@@ -1379,7 +1379,7 @@ fn fetch_cover_art_archive_image(release_id: &str) -> anyhow::Result<Option<Vec<
     let mut response = None;
 
     for redirect_count in 0..=2 {
-        let mut current_response = musicbrainz_client()
+        let current_response = musicbrainz_client()
             .get(&request_url)
             .header("Accept", "image/avif,image/webp,image/png,image/jpeg")
             .config()
