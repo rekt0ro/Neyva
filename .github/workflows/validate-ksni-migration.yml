@@ -110,6 +110,19 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          git push origin HEAD:test
+          pushed=false
+          for attempt in 1 2 3 4 5; do
+            git fetch origin test
+            git rebase FETCH_HEAD
+            if git push origin HEAD:test; then
+              pushed=true
+              break
+            fi
+            sleep "$attempt"
+          done
+          if [[ "$pushed" != "true" ]]; then
+            echo "::error::Could not push the validated migration to test."
+            exit 1
+          fi
           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
           unset auth
