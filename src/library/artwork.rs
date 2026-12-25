@@ -1214,7 +1214,14 @@ fn request_musicbrainz_json(url: &str) -> anyhow::Result<Value> {
         thread::sleep(request_wait);
     }
 
-    let mut response = match musicbrainz_client().get(url).call() {
+    let mut response = match musicbrainz_client()
+        .get(url)
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(REMOTE_REQUEST_TIMEOUT))
+        .build()
+        .call()
+    {
         Ok(response) => response,
         Err(error) => {
             gate.last_request = Some(Instant::now());
