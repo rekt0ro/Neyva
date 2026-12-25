@@ -86,3 +86,30 @@ jobs:
           path: Cargo.lock
           if-no-files-found: error
           retention-days: 1
+
+      - name: Commit validated migration
+        shell: bash
+        env:
+          PUSH_TOKEN: ${{ secrets.CI }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${PUSH_TOKEN:-}" ]]; then
+            echo "::error::The CI push token is not configured."
+            exit 1
+          fi
+          git config user.name "Ab"
+          git config user.email "104654981+rekt0ro@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock src/tray.rs
+          git rm .github/workflows/validate-ksni-migration.yml
+          if git diff --cached --quiet; then
+            echo "::error::The validated migration produced no source changes."
+            exit 1
+          fi
+          git commit -m "Migrate system tray to ksni 0.4"
+          auth="$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          git push origin HEAD:test
+          unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+          unset auth
