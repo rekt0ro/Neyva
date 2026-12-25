@@ -1,12 +1,22 @@
 name: Build and Release
+run-name: Build and Release ${{ inputs.release_tag || github.ref_name }}
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v[0-9]*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing v-prefixed release tag to build
+        required: true
+        type: string
 
 permissions:
   contents: read
+
+concurrency:
+  group: build-release-${{ inputs.release_tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -17,20 +27,49 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.release_tag || github.ref_name }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify release tag ref
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
-            echo "::error::Build and Release must run against a v-prefixed tag."
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Manual release builds must be dispatched from main."
             exit 1
           fi
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Release tag must use vMAJOR.MINOR.PATCH with an optional prerelease suffix."
+            exit 1
+          fi
+          tag_ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+          tag_type="$(jq -r '.object.type // ""' <<< "$tag_ref")"
+          tag_sha="$(jq -r '.object.sha // ""' <<< "$tag_ref")"
+          if [[ "$tag_type" == "tag" ]]; then
+            tag_object="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}")"
+            tag_type="$(jq -r '.object.type // ""' <<< "$tag_object")"
+            tag_sha="$(jq -r '.object.sha // ""' <<< "$tag_object")"
+          fi
+          checked_out_sha="$(git rev-parse HEAD)"
+          if [[ "$tag_type" != "commit" || "$tag_sha" != "$checked_out_sha" ]]; then
+            echo "::error::The checked-out source does not match the requested release tag."
+            exit 1
+          fi
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$checked_out_sha" refs/remotes/origin/main; then
+            echo "::error::The release tag does not point to a commit contained in main."
+            exit 1
+          fi
+          echo "sha=$checked_out_sha" >> "$GITHUB_OUTPUT"
 
       - name: Verify release tag matches Cargo version
-        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           PACKAGE_VERSION="$(awk '
             /^\[package\]$/ { in_package = 1; next }
@@ -42,19 +81,17 @@ jobs:
               exit
             }
           ' Cargo.toml)"
-          test "$PACKAGE_VERSION" = "${GITHUB_REF_NAME#v}"
+          test "$PACKAGE_VERSION" = "${RELEASE_TAG#v}"
 
       - name: Verify source
         uses: ./
         with:
-          expected_sha: ${{ github.sha }}
+          expected_sha: ${{ steps.tag.outputs.sha }}
 
       - name: Build release binary
-        if: startsWith(github.ref, 'refs/tags/v')
         run: cargo build --release --locked --package neyva --bin neyva --all-features
 
       - name: Verify x86_64 binary and audio linkage
-        if: startsWith(github.ref, 'refs/tags/v')
         run: |
           BINARY=target/release/neyva
           test -x "$BINARY"
@@ -67,7 +104,6 @@ jobs:
           fi
 
       - name: Upload tested binary
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-neyva-x86_64-binary
@@ -75,7 +111,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   package-deb-and-tarball:
-    if: startsWith(github.ref, 'refs/tags/v')
     name: Build DEB and tar.gz
     needs: verify
     runs-on: ubuntu-26.04
@@ -84,6 +119,7 @@ jobs:
       - name: Check out release assets
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_tag || github.ref_name }}
           persist-credentials: false
 
       - name: Download tested binary
@@ -269,7 +305,6 @@ jobs:
           retention-days: 7
 
   package-rpm:
-    if: startsWith(github.ref, 'refs/tags/v')
     name: Build Fedora RPM
     needs: verify
     runs-on: ubuntu-26.04
@@ -280,6 +315,7 @@ jobs:
       - name: Check out release assets
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_tag || github.ref_name }}
           persist-credentials: false
 
       - name: Resolve package cache window
@@ -448,7 +484,6 @@ jobs:
           retention-days: 7
 
   publish-release:
-    if: startsWith(github.ref, 'refs/tags/v')
     name: Publish GitHub Release
     needs:
       - verify
@@ -467,9 +502,11 @@ jobs:
           merge-multiple: true
 
       - name: Verify release assets
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE_VERSION="${RELEASE_TAG#v}"
           DEB_NAME="Neyva-${PACKAGE_VERSION}-x86_64.deb"
           RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
           ARCHIVE_NAME="Neyva-${PACKAGE_VERSION}-x86_64.tar.gz"
@@ -488,28 +525,29 @@ jobs:
       - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           set -euo pipefail
-          PACKAGE_VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE_VERSION="${RELEASE_TAG#v}"
           DEB_NAME="Neyva-${PACKAGE_VERSION}-x86_64.deb"
           RPM_NAME="Neyva-${PACKAGE_VERSION}-x86_64.rpm"
           ARCHIVE_NAME="Neyva-${PACKAGE_VERSION}-x86_64.tar.gz"
           CHECKSUMS_NAME="SHA256SUMS"
 
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            existing_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
-            test "$(jq -r '.tagName' <<< "$existing_release")" = "$GITHUB_REF_NAME"
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            existing_release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
+            test "$(jq -r '.tagName' <<< "$existing_release")" = "$RELEASE_TAG"
             test "$(jq -r '.isDraft' <<< "$existing_release")" = false
 
             expected_prerelease=false
-            if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            if [[ "$RELEASE_TAG" == *-* ]]; then
               expected_prerelease=true
             fi
             test "$(jq -r '.isPrerelease' <<< "$existing_release")" = "$expected_prerelease"
 
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
-            updated_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets)"
+            updated_release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets)"
             while IFS= read -r asset_id; do
               [[ -n "$asset_id" ]] || continue
               gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" >/dev/null
@@ -520,14 +558,14 @@ jobs:
                 | .id
               ' <<< "$updated_release"
             )
-          elif [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
+          elif [[ "$RELEASE_TAG" == *-* ]]; then
+            gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --prerelease
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest
+            gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --latest
           fi
 
-          final_release="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
-          test "$(jq -r '.tagName' <<< "$final_release")" = "$GITHUB_REF_NAME"
+          final_release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease,assets)"
+          test "$(jq -r '.tagName' <<< "$final_release")" = "$RELEASE_TAG"
           test "$(jq -r '.assets | length' <<< "$final_release")" = 4
           for asset_name in "$DEB_NAME" "$RPM_NAME" "$ARCHIVE_NAME" "$CHECKSUMS_NAME"; do
             jq -e --arg name "$asset_name" '.assets[] | select(.name == $name)' <<< "$final_release" >/dev/null

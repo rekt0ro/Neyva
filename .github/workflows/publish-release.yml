@@ -12,7 +12,6 @@ on:
 permissions:
   actions: write
   contents: write
-  checks: read
   pull-requests: read
 
 concurrency:
@@ -113,14 +112,24 @@ jobs:
             echo "::error::Release source is not GitHub-Verified with the configured signing identity."
             exit 1
           fi
-          checks="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${RELEASE_SHA}/check-runs?per_page=100")"
-          ci_check="$(jq -c --arg sha "$RELEASE_SHA" '[.check_runs[]? | select(.name == "Verify" and .app.slug == "github-actions" and .head_sha == $sha)] | sort_by(.started_at // .created_at) | last // empty' <<< "$checks")"
-          ci_status="$(jq -r '.status // ""' <<< "$ci_check")"
-          ci_conclusion="$(jq -r '.conclusion // ""' <<< "$ci_check")"
-          if [[ "$ci_status" != "completed" || "$ci_conclusion" != "success" ]]; then
-            echo "::error::Release source ${RELEASE_SHA} does not have a successful Verify check."
-            exit 1
-          fi
+          runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${RELEASE_SHA}&event=workflow_dispatch&per_page=100")"
+          for workflow in ".github/workflows/ci-security.yml:Verify" ".github/workflows/cargo-audit.yml:Audit" ".github/workflows/dependency-review.yml:Deps"; do
+            workflow_path="${workflow%%:*}"
+            job_name="${workflow##*:}"
+            run_id="$(jq -r --arg sha "$RELEASE_SHA" --arg path "$workflow_path" '[.workflow_runs[]? | select(.path == $path and .head_sha == $sha)] | sort_by(.created_at) | last | .id // empty' <<< "$runs")"
+            if [[ -z "$run_id" ]]; then
+              echo "::error::Release source ${RELEASE_SHA} has no workflow-dispatched run for ${workflow_path}."
+              exit 1
+            fi
+            jobs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100")"
+            job="$(jq -c --arg name "$job_name" '[.jobs[]? | select(.name == $name)] | last // empty' <<< "$jobs")"
+            status="$(jq -r '.status // ""' <<< "$job")"
+            conclusion="$(jq -r '.conclusion // ""' <<< "$job")"
+            if [[ "$status" != "completed" || "$conclusion" != "success" ]]; then
+              echo "::error::Release validation job $job_name did not pass for $RELEASE_SHA."
+              exit 1
+            fi
+          done
           release_tree="$(git rev-parse "${RELEASE_SHA}^{tree}")"
           merge_tree="$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${MERGE_SHA}" --jq '.tree.sha')"
           if [[ "$release_tree" != "$merge_tree" ]]; then
@@ -154,7 +163,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f "release_tag=$RELEASE_TAG"
           {
             echo "## Release build dispatched"
             echo

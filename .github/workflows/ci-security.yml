@@ -1,4 +1,5 @@
 name: CI
+run-name: CI ${{ github.event_name }} ${{ inputs.expected_sha || github.event.pull_request.head.sha || github.sha }}
 
 on:
   pull_request:
@@ -12,6 +13,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact source commit to validate
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -29,10 +36,25 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}
           persist-credentials: false
+
+      - name: Validate workflow and shell syntax
+        env:
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          install_dir="$RUNNER_TEMP/actionlint"
+          mkdir -p "$install_dir"
+          curl -fsSL --retry 3 "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" -o "$archive"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$archive" | sha256sum --check --status
+          tar -xzf "$archive" -C "$install_dir" actionlint
+          "$install_dir/actionlint" -ignore 'label "ubuntu-26.04" is unknown' .github/workflows/*.yml
+          bash -n scripts/ci/fedora-rpm-build-dependencies.sh scripts/ci/ubuntu-build-dependencies.sh
 
       - name: Verify source
         uses: ./
         with:
-          expected_sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          expected_sha: ${{ github.event.pull_request.head.sha || inputs.expected_sha || github.sha }}

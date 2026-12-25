@@ -1,4 +1,5 @@
 name: Dependency Review
+run-name: Dependency Review ${{ github.event_name }} ${{ inputs.head_ref || github.event.pull_request.head.ref || github.sha }}
 
 on:
   pull_request:
@@ -9,12 +10,22 @@ on:
       - synchronize
       - reopened
       - ready_for_review
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Base ref for dependency comparison
+        required: true
+        type: string
+      head_ref:
+        description: Head ref for dependency comparison
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: dependency-review-pr-${{ github.event.pull_request.number }}
+  group: dependency-review-${{ github.event.pull_request.number || inputs.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,3 +44,5 @@ jobs:
           vulnerability-check: true
           license-check: false
           show-patched-versions: true
+          base-ref: ${{ inputs.base_ref || github.event.pull_request.base.sha }}
+          head-ref: ${{ inputs.head_ref || github.event.pull_request.head.sha }}
