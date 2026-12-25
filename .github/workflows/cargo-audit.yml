@@ -3,7 +3,7 @@ name: Cargo Audit
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
       - main
@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: cargo-audit-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   audit:

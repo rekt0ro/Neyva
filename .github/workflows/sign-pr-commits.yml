@@ -1,7 +1,10 @@
-name: Trusted Sign
-run-name: Sign ${{ github.event.pull_request.head.ref || inputs.target_branch }} @ ${{ github.event.pull_request.head.sha || inputs.target_sha }}
+name: Sign
+run-name: Sign ${{ github.event.pull_request.head.ref || inputs.target_branch || github.ref_name }} @ ${{ github.event.pull_request.head.sha || inputs.target_sha || github.sha }}
 
 on:
+  push:
+    branches:
+      - main
   pull_request_target:
     types:
       - opened
@@ -25,60 +28,39 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-refs/heads/${{ github.event.pull_request.head.ref || inputs.target_branch }}
+  group: sign-${{ github.event.pull_request.number || inputs.target_branch || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  resolve:
-    name: Resolve trusted signing activation
+  verify-main:
+    name: Verify main commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify GitHub commit signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${EXPECTED_SHA}")"
+          verified="$(jq -r '.commit.verification.verified // false' <<< "$commit")"
+          if [[ "$verified" != "true" ]]; then
+            echo "::error::GitHub did not verify main commit ${EXPECTED_SHA}."
+            exit 1
+          fi
+          echo "GitHub verified main commit ${EXPECTED_SHA}."
+
+  sign:
+    name: Sign commit
     if: >-
       (github.event_name == 'pull_request_target' &&
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'workflow_dispatch' &&
        github.ref == 'refs/heads/main')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      sign_enabled: ${{ steps.resolve.outputs.sign_enabled }}
-    steps:
-      - name: Check legacy signer migration state
-        id: resolve
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "sign_enabled=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          changed_status="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | select(.filename == ".github/workflows/sign-commits.yml") | .status' | tail -n 1)"
-          if [[ "$changed_status" == "removed" ]]; then
-            echo "The legacy signer is being removed; enabling the trusted signer."
-            echo "sign_enabled=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/sign-commits.yml?ref=main" >/dev/null 2>&1; then
-            echo "The legacy signer is still present; leaving pull-request signing to the existing workflow during migration."
-            echo "sign_enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "The legacy signer is absent from main; enabling trusted pull-request signing."
-          echo "sign_enabled=true" >> "$GITHUB_OUTPUT"
-
-  sign:
-    name: Sign trusted commit
-    needs: resolve
-    if: needs.resolve.outputs.sign_enabled == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
@@ -124,10 +106,14 @@ jobs:
             if [[ "$(jq -r '.state // ""' <<< "$pull_request")" != "open" ||
                   "$(jq -r '.base.ref // ""' <<< "$pull_request")" != "main" ||
                   "$(jq -r '.head.repo.full_name // ""' <<< "$pull_request")" != "$GITHUB_REPOSITORY" ||
-                  "$(jq -r '.head.ref // ""' <<< "$pull_request")" != "$TARGET_BRANCH" ||
-                  "$(jq -r '.head.sha // ""' <<< "$pull_request")" != "$EXPECTED_SHA" ]]; then
-              echo "::error::The pull request head changed or no longer matches the trusted signing request."
+                  "$(jq -r '.head.ref // ""' <<< "$pull_request")" != "$TARGET_BRANCH" ]]; then
+              echo "::error::The pull request is not an open same-repository request targeting main."
               exit 1
+            fi
+            current_head_sha="$(jq -r '.head.sha // ""' <<< "$pull_request")"
+            if [[ "$current_head_sha" != "$EXPECTED_SHA" ]]; then
+              echo "::notice::Skipping a superseded signing event for $EXPECTED_SHA; the current head is $current_head_sha."
+              exit 0
             fi
           else
             if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
@@ -224,6 +210,12 @@ jobs:
             git commit --amend --no-edit -S >/dev/null
             signed_sha="$(git rev-parse HEAD)"
 
+            if [[ "$(git rev-parse "${signed_sha}^{tree}")" != "$(git rev-parse "${EXPECTED_SHA}^{tree}")" ||
+                  "$(git show -s --format=%P "$signed_sha")" != "$(git show -s --format=%P "$EXPECTED_SHA")" ]]; then
+              echo "::error::Signing changed the target commit tree or parents."
+              exit 1
+            fi
+
             if [[ "$(git show -s --format=%an "$signed_sha")" != "$author_name" ||
                   "$(git show -s --format=%ae "$signed_sha")" != "$author_email" ||
                   "$(git show -s --format=%aI "$signed_sha")" != "$author_date" ]]; then
@@ -249,6 +241,7 @@ jobs:
 
           github_verified=false
           github_reason="unknown"
+          github_committer=""
           for attempt in 1 2 3 4 5; do
             if gh api "repos/${GITHUB_REPOSITORY}/commits/${signed_sha}" > "$API_RESPONSE"; then
               github_verified="$(jq -r '.commit.verification.verified // false' "$API_RESPONSE")"

@@ -153,7 +153,7 @@ jobs:
           git push --set-upstream origin "$RELEASE_BRANCH"
           echo "unsigned_sha=${unsigned_sha}" >> "$GITHUB_OUTPUT"
 
-      - name: Dispatch trusted commit signing
+      - name: Dispatch commit signing
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.version.outputs.branch }}
@@ -182,7 +182,7 @@ jobs:
             sleep 2
           done
           if [[ -z "$sign_run_id" ]]; then
-            echo "::error::The trusted Sign workflow run could not be located."
+            echo "::error::The Sign workflow run could not be located."
             exit 1
           fi
           gh run watch "$sign_run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
